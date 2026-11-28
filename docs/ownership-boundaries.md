@@ -104,19 +104,25 @@ files. That rate is stable, not temporary — see the dispositions below.
 
 ### Sentinels
 
-`components/fork-extractions.test.mjs` turns that silent failure into a loud one. It
-covers both directions a clean-but-wrong merge can go:
+`components/fork-extractions.test.mjs` catches three ways a clean merge can break
+fork behaviour:
 
 - **Resurrection** — code the fork moved elsewhere reappears at its origin, e.g.
   `displayCwd` getting redefined inside `SessionSidebar.tsx` while `path-ui.tsx` also
-  exports it. Importing a moved symbol is fine; redefining it is the signal.
+  exports it. Importing a moved symbol is fine. Redefining it is the signal.
 - **Erosion** — a fork change is dropped and the file quietly reverts toward upstream,
   e.g. `AppShell.tsx` losing `data-tauri-drag-region`, or `app/layout.tsx` losing its
-  `native-theme.css` import (which would revert the entire restyle).
+  `native-theme.css` import. A marker missing from both its origin and its extraction
+  targets can signal a deleted feature. This caught a restyle that dropped the project
+  picker's filter and made every project beyond the seven-row cap unreachable.
+- **Restored upstream UI** — an upstream region intentionally removed by the fork
+  reappears. The `forbiddenMarkers` entries guard removals such as the new-session
+  branding header in `components/ChatWindow.tsx`. Remove the reintroduced region.
 
-The assertions are validated by mutation: each failure mode was injected and confirmed
-to fail the test. When one fires after a merge, re-apply the fork change — do not delete
-the assertion. Add a new entry whenever code is moved out of, or added to, a shared file.
+The resurrection and erosion assertions are validated by mutation. When an assertion
+fires after a merge, restore the fork behaviour and preserve the assertion. Add a new
+entry whenever code is moved out of, or added to, a shared file. Risk levels are recorded
+in `scripts/fork-ownership.json`.
 
 ## Rules for changing a shared file
 

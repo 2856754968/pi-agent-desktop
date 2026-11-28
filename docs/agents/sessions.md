@@ -55,6 +55,22 @@ pi's `navigateTree()` refuses while streaming or compacting: the file has one le
 ## Session files can be fully rewritten
 `parentSession` in the header is **display metadata only**, so rewriting the whole file (atomically, `writeSessionFileAtomicSync()`) is safe (pi does it in migrations); cascade-reparenting children on delete relies on this.
 
+## Pi session file format
+
+Session files live at `~/.pi/agent/sessions/<encoded-cwd>/<timestamp>_<uuid>.jsonl`.
+
+```jsonl
+{"type":"session","version":3,"id":"<uuid>","timestamp":"...","cwd":"/path","parentSession":"/abs/path/to/parent.jsonl"}
+{"type":"model_change","id":"<8hex>","parentId":null,"provider":"zenmux","modelId":"claude-sonnet-4-6","timestamp":"..."}
+{"type":"message","id":"<8hex>","parentId":"<8hex>","message":{"role":"user","content":"..."}}
+{"type":"message","id":"<8hex>","parentId":"<8hex>","message":{"role":"assistant","content":[{"type":"text","text":"Example reply"}]}}
+{"type":"message","id":"<8hex>","parentId":"<8hex>","message":{"role":"toolResult","toolCallId":"<tool-call-id>","content":[{"type":"text","text":"Example tool output"}]}}
+{"type":"compaction","id":"<8hex>","parentId":"<8hex>","summary":"...","firstKeptEntryId":"<8hex>","tokensBefore":1234}
+{"type":"session_info","id":"...","parentId":"...","name":"user-defined name"}
+```
+
+`SessionContext.entryIds[]` parallels `messages[]`: each displayed message's `.jsonl` entry id, used for fork and navigate_tree.
+
 ## Route responses are compressed by Next, never by the handler
 Route handlers return plain bodies (`NextResponse.json`). From Next 16.4.6, `next start` and `next dev` alike gzip route handler responses themselves (the `compression` middleware in `router-server.js`, for any compressible `Content-Type`, `text/*` included, and any size, since the length is gone before the first write), and from 16.4.5 Next drops a handler's own `Content-Encoding`, `Content-Length` and `Transfer-Encoding` (GHSA-pc58-hwjq-p385), so file responses go out chunked with no length; so a body the handler gzips goes out gzipped twice under one header and `/api/sessions` fails to parse (#1729). SSE routes send `Cache-Control: no-cache, no-transform`, which the middleware honours; one without it (`/api/auth/login/[provider]`) is gzipped but still arrives event by event, since Next's `pipeToNodeResponse()` calls `res.flush()` after every write. `/api/files` file responses send `no-transform` too, so a range of an SVG is never a range of its gzip.
 
