@@ -44,6 +44,7 @@ import { RelaySection } from "./RelaySection";
 import { NetworkProxySection } from "./NetworkProxySection";
 import { ChatsSettingsSection } from "./ChatsSettingsSection";
 import { AppearanceSettings } from "./AppearanceSettings";
+import { QueueModeSettings } from "./QueueModeSettings";
 import { TerminalSettingsSection } from "./TerminalSettingsSection";
 import { TranscriptNoticeSettings } from "./TranscriptNoticeSettings";
 
@@ -378,6 +379,7 @@ function GeneralSettings({
         <div className="settings-general-col">
           <DesktopAppSection />
 
+          <QueueModeSettings />
           <ChatsSettingsSection />
 
           <TranscriptNoticeSettings onSaved={onSessionReloaded} />

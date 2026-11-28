@@ -1274,6 +1274,19 @@ export class AgentSessionWrapper {
     }
   }
 
+  async refreshQueueModes(): Promise<void> {
+    if (!this.isAlive()) return;
+    const { settingsManager, agent } = this.inner;
+    // Resolve the values with this session's project settings and trust state.
+    await settingsManager.reload();
+    if (!this.isAlive()) return;
+    const steeringMode = settingsManager.getSteeringMode();
+    const followUpMode = settingsManager.getFollowUpMode();
+    if (this.inner.steeringMode === steeringMode && this.inner.followUpMode === followUpMode) return;
+    Object.assign(agent, { steeringMode, followUpMode });
+    this.emit({ type: "queue_modes_changed", steeringMode, followUpMode });
+  }
+
   private emit(event: AgentEvent): void {
     for (const listener of this.listeners) {
       try {
@@ -3144,6 +3157,10 @@ function trackStartingSession(cwd: string): () => void {
 
 export function getRpcSession(sessionId: string): AgentSessionWrapper | undefined {
   return getRegistry().get(sessionId);
+}
+
+export async function applyQueueModesToLiveSessions(): Promise<void> {
+  await Promise.allSettled(Array.from(getRegistry().values(), (session) => session.refreshQueueModes()));
 }
 
 /**

@@ -1862,6 +1862,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         });
         break;
       }
+      case "queue_modes_changed":
+        syncAutomation({
+          steeringMode: event.steeringMode as string,
+          followUpMode: event.followUpMode as string,
+        });
+        break;
       case "queue_update":
         setQueuedMessages(previous => ({
           ...previous,
@@ -1912,7 +1918,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         handleForkAgentEvent(event);
         break;
     }
-  }, [addNotice, cancelEventStreamGrace, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel]);
+  }, [addNotice, cancelEventStreamGrace, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncAutomation, syncLiveModel]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[]) => {
