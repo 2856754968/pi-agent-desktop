@@ -17,7 +17,8 @@ test("the sidebar mounts the content-search wrapper around the project tree", ()
   assert.match(source, /import \{ SessionSearch \} from "\.\/SessionSearch"/);
   assert.match(source, /<SessionSearch\s+open=\{contentSearch\}/);
   assert.match(source, /query=\{sessionQuery\}/);
-  assert.match(source, /onSelectSession=\{handleSelectSessionFromList\}/);
+  assert.match(source, /<SessionSearch[\s\S]*?handleSelectSessionFromList\(session, entryId, blockIndex\)/);
+  assert.match(source, /onSelectSideChat\(session, entryId, blockIndex\)/);
   // The tree must stay the wrapper's child, not a sibling the results replace.
   const treeStart = source.indexOf("<SessionSearch");
   const treeEnd = source.indexOf("onScroll={handleListScroll}", treeStart);
@@ -52,7 +53,7 @@ test("selecting a result carries the entry id so the chat can jump to the match"
   // forwards them to AppShell.handleSelectSession -> setSearchTarget.
   assert.match(searchSource, /onSelectSession\(session, entryId, blockIndex\)/);
   assert.match(source, /onSelectSession\(s, false, entryId, blockIndex\)/);
-  assert.match(routeSource, /searchSessionContents\(searchable, query, request\.signal\)/);
+  assert.match(routeSource, /searchSessionContents\(sessions, query, request\.signal\)/);
 });
 
 test("content-search rows label chats without exposing the hidden workspace path", () => {

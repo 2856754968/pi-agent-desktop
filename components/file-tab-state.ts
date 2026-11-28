@@ -1,3 +1,4 @@
+import type { FileLineRange } from "@/lib/file-links";
 import type { FileViewerState } from "@/lib/file-viewer-state";
 import type { Tab } from "./TabBar";
 
@@ -7,8 +8,18 @@ interface OpenFileTabInput {
   modeHint?: "diff";
   page?: number;
   line?: number;
+  lines?: FileLineRange;
   sourceSessionId?: string | null;
   tabId: string;
+}
+
+function sourceLocationViewerState(previous?: FileViewerState): FileViewerState {
+  return {
+    displayMode: "source",
+    wrapLines: previous?.wrapLines,
+    scrollTop: 0,
+    scrollLeft: 0,
+  };
 }
 
 export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
@@ -22,7 +33,8 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       initialDisplayMode: input.modeHint,
       page: input.page,
       line: input.line,
-      viewerState: input.modeHint ? {
+      lines: input.lines,
+      viewerState: input.lines ? sourceLocationViewerState() : input.modeHint ? {
         displayMode: input.modeHint,
         wrapLines: false,
         scrollTop: 0,
@@ -37,7 +49,7 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
   );
   const sourceUnchanged = !sourceChanged;
   const pageChanged = existing.page !== input.page;
-  if (sourceUnchanged && !input.modeHint && !pageChanged && input.line === undefined) return tabs;
+  if (sourceUnchanged && !input.modeHint && !pageChanged && input.line === undefined && !input.lines) return tabs;
 
   return tabs.map((tab) => {
     if (tab.id !== input.tabId) return tab;
@@ -51,8 +63,9 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       next.page = input.page;
       bumpRevision = true;
     }
-    if (input.line !== undefined) {
+    if (input.line !== undefined || input.lines) {
       next.line = input.line;
+      next.lines = input.lines;
       bumpRevision = true;
     }
     if (input.modeHint) {
@@ -65,6 +78,7 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       };
       bumpRevision = true;
     }
+    if (input.lines) next.viewerState = sourceLocationViewerState(tab.viewerState);
     if (bumpRevision) next.viewerRevision = (tab.viewerRevision ?? 0) + 1;
     return next;
   });
@@ -81,6 +95,45 @@ export function saveFileViewerState(
 
   const next = [...tabs];
   // The source location is a one-shot request; subsequent tab restores use saved scroll.
-  next[index] = { ...next[index], viewerState, line: undefined };
+  const tab = { ...next[index], viewerState, line: undefined };
+  delete tab.lines;
+  next[index] = tab;
   return next;
+}
+
+/** Where `filePath` is after `from` moved to `to`: the entry itself, or anything below a moved folder. */
+export function movedFilePath(filePath: string, from: string, to: string): string | null {
+  if (filePath === from) return to;
+  for (const separator of ["/", "\\"]) {
+    const prefix = from.endsWith(separator) ? from : from + separator;
+    if (filePath.startsWith(prefix)) return to + filePath.slice(from.length);
+  }
+  return null;
+}
+
+/** The explorer moved or renamed `from`: its open tabs follow, keeping their viewer state. */
+export function retargetFileTabs(tabs: Tab[], from: string, to: string): Tab[] {
+  let changed = false;
+  const next = tabs.map((tab) => {
+    if (tab.kind) return tab;
+    const filePath = movedFilePath(tab.filePath, from, to);
+    if (filePath === null) return tab;
+    changed = true;
+    const label = filePath.split(/[\\/]/).at(-1) || tab.label;
+    return { ...tab, id: `file:${filePath}`, filePath, label };
+  });
+  return changed ? next : tabs;
+}
+
+/** The explorer deleted `deleted`: tabs of it, or of anything below it, close. */
+export function dropDeletedFileTabs(tabs: Tab[], deleted: string): Tab[] {
+  const next = tabs.filter((tab) => tab.kind || movedFilePath(tab.filePath, deleted, deleted) === null);
+  return next.length === tabs.length ? tabs : next;
+}
+
+/** A tab id after `from` moved to `to`, or the id unchanged. */
+export function retargetFileTabId(tabId: string, from: string, to: string): string {
+  if (!tabId.startsWith("file:")) return tabId;
+  const filePath = movedFilePath(tabId.slice("file:".length), from, to);
+  return filePath === null ? tabId : `file:${filePath}`;
 }

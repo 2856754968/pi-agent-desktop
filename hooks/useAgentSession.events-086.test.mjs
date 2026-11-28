@@ -79,6 +79,7 @@ function harness() {
   });
   const handler = handleAgentEvent.runInNewContext({
     handleForkAgentEvent: forkHandler,
+    endedSessionRef: { current: null },
     dispatch() {},
     cancelEventStreamGrace() {},
     sdkAgentActiveRef: { current: false },
@@ -146,7 +147,7 @@ test("summarization_retry events surface the retry counter and clear on finish",
   assert.equal(state.summarizationRetry.attempt, 2);
   assert.equal(state.summarizationRetry.maxAttempts, 5);
   handler({ type: "summarization_retry_attempt_start", source: "compaction", reason: "threshold" });
-  assert.equal(state.summarizationRetry.attempt, 2);
+  assert.equal(state.summarizationRetry, null);
   handler({ type: "summarization_retry_finished" });
   assert.equal(state.summarizationRetry, null);
 });

@@ -15,7 +15,7 @@ import {
   readSessionHeader,
 } from "@/lib/session-reader";
 import { sessionPathKey } from "@/lib/session-path";
-import { abortSubagent, getRpcSession, getRpcSessionInfos } from "@/lib/rpc-manager";
+import { abortSubagent, getLiveRpcSession, getRpcSession, getRpcSessionInfos } from "@/lib/rpc-manager";
 import { projectTreeForResponse, toSummaryTree } from "@/lib/project-tree";
 import { computeSessionTotalActiveMs } from "@/lib/session-timing";
 import { computeSessionStats } from "@/lib/session-stats";
@@ -24,7 +24,6 @@ import { computeSessionRevision } from "@/lib/session-revision";
 import type { SessionEntry } from "@/lib/types";
 import { readSubagentRun, readSubagentSessionResources, SUBAGENT_META_TYPE } from "@/lib/subagents";
 import { readSessionToolSelection } from "@/lib/session-tool-selection";
-import { jsonResponse } from "@/lib/json-response";
 import { isChatFolderPath } from "@/lib/chat-workspace";
 import { samePath } from "@/lib/paths";
 import { moveFolderToTrash } from "@/lib/trash";
@@ -41,7 +40,6 @@ export async function GET(
   const perf = startServerPerf("GET /api/sessions/[id]");
   try {
     perf?.span("resolve");
-    const rpc = getRpcSession(id);
     const searchParams = new URL(req.url).searchParams;
     const force = searchParams.get("force") === "1";
 
@@ -50,7 +48,7 @@ export async function GET(
     // stays stale. Only probe on ?force=1 (session mount / page refresh): two
     // processes writing one JSONL is unsupported, so post-turn reads must not
     // scan disk. Eviction is idle-only; mid-run the wrapper owns the write path.
-    let liveWrapper = rpc?.isAlive() ? rpc : undefined;
+    let liveWrapper = getLiveRpcSession(id);
     let wrapperRebuilt = false;
     if (force && liveWrapper?.evictIfDiskAhead()) {
       wrapperRebuilt = true;
@@ -88,7 +86,6 @@ export async function GET(
       cwd,
       leafId,
       models: liveRpc?.inner.modelRuntime,
-      settings: noticeSettings,
     });
     const context = attachTranscriptNotices(buildSessionContext(entries as never, leafId, {
       deferThinking,
@@ -154,8 +151,7 @@ export async function GET(
       transient: !filePath || !existsSync(filePath),
     }]))[0] : null;
 
-    return perf?.attach(jsonResponse(
-      req,
+    return perf?.attach(NextResponse.json(
       {
         sessionId: id,
         filePath,
@@ -170,8 +166,7 @@ export async function GET(
         ...(toolNames !== undefined ? { toolNames } : {}),
         ...(wrapperRebuilt ? { wrapperRebuilt: true } : {}),
       },
-    )) ?? jsonResponse(
-      req,
+    )) ?? NextResponse.json(
       {
         sessionId: id,
         filePath,

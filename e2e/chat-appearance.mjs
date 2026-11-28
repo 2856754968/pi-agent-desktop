@@ -11,7 +11,7 @@ export async function checkChatAppearanceReset(page) {
   const width = page.getByRole("slider", { name: "Chat content width", exact: true });
   const fontSize = page.getByRole("slider", { name: "Chat font size", exact: true });
   const resetWidth = page.getByRole("button", { name: "Reset chat content width", exact: true });
-  const resetFontSize = page.getByRole("button", { name: "Reset chat font size", exact: true });
+  const resetFontSize = page.getByRole("button", { name: "Reset chat & terminal font size", exact: true });
   await width.press("End");
   await fontSize.press("End");
   await resetWidth.click();

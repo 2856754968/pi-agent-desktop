@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { AnsiUp } from "ansi_up";
+import { TUI_CURSOR_MARKER_RE } from "@/lib/ansi";
 
 /**
  * Renders ANSI SGR escape sequences (as emitted by pi extension widgets such

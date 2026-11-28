@@ -49,10 +49,14 @@ export function sessionListFirstMessage(text: string): string {
  * line and the skill body), what pi's TUI shows for an expanded skill
  * invocation; the arguments after it are the command's.
  */
-export function skillExpansionContent(text: string): string | null {
+export function parseSkillExpansion(text: string): { name: string; content: string; args: string } | null {
   const match = text.match(SKILL_EXPANSION_RE);
   if (!match) return null;
   const args = match[4];
   const tail = args === undefined ? "\n</skill>".length : "\n</skill>\n\n".length + args.length;
-  return text.slice(text.indexOf("\n") + 1, text.length - tail);
+  return {
+    name: match[1],
+    content: text.slice(text.indexOf("\n") + 1, text.length - tail),
+    args: args ?? "",
+  };
 }

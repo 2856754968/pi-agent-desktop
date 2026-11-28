@@ -1,6 +1,6 @@
 "use client";
 
-import { forwardRef, useState, useCallback, useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties } from "react";
+import { createContext, forwardRef, useContext, useState, useCallback, useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties } from "react";
 import { getFileIcon, FolderIcon } from "./FileIcons";
 import { DismissButton } from "./DismissButton";
 import {
@@ -13,13 +13,17 @@ import {
 } from "@/lib/file-paths";
 import type { GitFileStatus, GitFileStatusKind, GitStatusResponse } from "@/lib/git-types";
 import type { FileIndexEntry } from "@/lib/file-fuzzy";
-import { uploadFiles, type DroppedItem, type UploadConflictStrategy, type UploadError, type UploadResponse } from "@/lib/file-upload-client";
+import { collectDroppedItems, fileUploadItems, uploadFiles, type DroppedItem, type UploadItem, type UploadConflictStrategy, type UploadError, type UploadResponse } from "@/lib/file-upload-client";
 import { droppedItems } from "@/hooks/useDragDrop";
 import { buildSearchTree, type SearchTreeNode } from "@/lib/search-tree";
 import type { FileTreeHiddenReason } from "@/lib/file-tree-visibility";
 import { useI18n } from "@/hooks/useI18n";
 import { APP_PREF_KEYS, getPref, setPref } from "@/lib/app-prefs";
 import { isImeComposing } from "@/lib/ime";
+import { createFolder, deleteFileEntry, FILE_ENTRY_DRAG_MIME, fileEntryDragData, moveFileEntry } from "@/lib/file-manage-client";
+import { openDomMenu } from "@/lib/dom-menu-store";
+import type { NativeMenuEntry } from "@/lib/desktop-menu-model";
+import { movedFilePath } from "./file-tab-state";
 type Translate = ReturnType<typeof useI18n>["t"];
 
 /** Why a listed entry is normally left out; only listings with `hidden=1` report it. */
@@ -55,6 +59,8 @@ interface Props {
   refreshKey?: number;
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   onAtMentions?: (relativePaths: string[]) => void;
+  onEntryMoved?: (from: string, to: string) => void;
+  onEntryDeleted?: (path: string) => void;
   onUploadBusyChange?: (busy: boolean) => void;
   changesCollapsed: boolean;
   onChangesCountChange?: (count: number) => void;
@@ -65,7 +71,73 @@ interface Props {
 }
 
 export interface FileExplorerHandle {
+  createFolder: () => void;
   openUploadPicker: () => void;
+}
+
+interface EntryEditor {
+  kind: "create" | "rename";
+  path: string;
+}
+
+const FileTreeActions = createContext<{
+  editor: EntryEditor | null;
+  openMenu: (node: FileNode, at: { x: number; y: number }, ensureExpanded: () => void) => void;
+  cancelEdit: () => void;
+  submitName: (editor: EntryEditor, name: string) => void;
+  startDrag: (path: string) => void;
+  endDrag: () => void;
+  canMoveInto: (directory: string) => boolean;
+  moveInto: (directory: string) => void;
+} | null>(null);
+
+function InlineNameInput({
+  label,
+  initial,
+  isDir,
+  onSubmit,
+  onCancel,
+}: {
+  label: string;
+  initial: string;
+  isDir: boolean;
+  onSubmit: (name: string) => void;
+  onCancel: () => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const doneRef = useRef(false);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus();
+    // The name without its extension, as Finder and VS Code select it.
+    const dot = isDir ? -1 : initial.lastIndexOf(".");
+    input.setSelectionRange(0, dot > 0 ? dot : initial.length);
+  }, [initial, isDir]);
+  const finish = (submit: boolean) => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    const name = inputRef.current?.value.trim() ?? "";
+    if (submit && name && name !== initial) onSubmit(name);
+    else onCancel();
+  };
+  return (
+    <input
+      ref={inputRef}
+      aria-label={label}
+      defaultValue={initial}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (isImeComposing(event.nativeEvent)) return;
+        if (event.key === "Enter") { event.preventDefault(); finish(true); }
+        if (event.key === "Escape") { event.preventDefault(); finish(false); }
+      }}
+      onBlur={() => finish(true)}
+      spellCheck={false}
+      className="file-tree-rename"
+    />
+  );
 }
 
 type UploadPhase = "idle" | "checking" | "uploading";
@@ -80,7 +152,7 @@ interface UploadSummary {
 
 interface PendingConflict {
   directory: string;
-  files: File[];
+  files: UploadItem[];
   conflicts: string[];
   nonReplaceable: string[];
 }
@@ -239,6 +311,15 @@ export function TreeNode({
   onDropTargetChange?: (path: string | null) => void;
   t: Translate;
 }) {
+  const actions = useContext(FileTreeActions);
+  const renameEditor = actions?.editor?.kind === "rename" && actions.editor.path === node.fullPath ? actions.editor : null;
+  const folderEditor = actions?.editor?.kind === "create" && actions.editor.path === node.fullPath ? actions.editor : null;
+  const dragExpandRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearDragExpand = useCallback(() => {
+    if (dragExpandRef.current !== null) clearTimeout(dragExpandRef.current);
+    dragExpandRef.current = null;
+  }, []);
+  useEffect(() => clearDragExpand, [clearDragExpand]);
   const open = expandedPaths.has(node.fullPath);
   const isDropTarget = node.isDir && dropTargetPath === node.fullPath;
   const hidden = node.hidden ?? parentHidden;
@@ -323,6 +404,8 @@ export function TreeNode({
     }
   }, [node.isDir, node.fullPath, node.name, loaded, open, pendingLinkTarget, loadChildren, onOpenFile, onToggleExpanded]);
 
+  const ensureExpanded = () => { if (!open) handleClick(); };
+
   const handleAllowLink = useCallback(async (event: React.MouseEvent) => {
     event.stopPropagation();
     if (!pendingLinkTarget) return;
@@ -358,9 +441,37 @@ export function TreeNode({
           event.preventDefault();
           handleClick();
         }}
+        onContextMenu={actions ? (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          actions.openMenu(node, { x: event.clientX, y: event.clientY }, ensureExpanded);
+        } : undefined}
+        draggable={Boolean(actions && !renameEditor)}
+        onDragStart={actions ? (event) => {
+          event.stopPropagation();
+          actions.startDrag(node.fullPath);
+          const mention = getRelativeFilePath(node.fullPath, cwd) + (node.isDir ? "/" : "");
+          event.dataTransfer.setData(FILE_ENTRY_DRAG_MIME, fileEntryDragData(node.fullPath, mention));
+          event.dataTransfer.effectAllowed = "copyMove";
+        } : undefined}
+        onDragEnd={actions?.endDrag}
+        onDragLeave={clearDragExpand}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         onDragOver={node.isDir && onDropFiles ? (event) => {
+          if (event.dataTransfer.types.includes(FILE_ENTRY_DRAG_MIME) && actions?.canMoveInto(node.fullPath)) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.dataTransfer.dropEffect = "move";
+            onDropTargetChange?.(node.fullPath);
+            if (!open && !pendingLinkTarget && dragExpandRef.current === null) {
+              dragExpandRef.current = setTimeout(() => {
+                dragExpandRef.current = null;
+                handleClick();
+              }, 600);
+            }
+            return;
+          }
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
           event.stopPropagation();
@@ -368,6 +479,14 @@ export function TreeNode({
           onDropTargetChange?.(node.fullPath);
         } : undefined}
         onDrop={node.isDir && onDropFiles ? (event) => {
+          if (event.dataTransfer.types.includes(FILE_ENTRY_DRAG_MIME) && actions) {
+            event.preventDefault();
+            event.stopPropagation();
+            clearDragExpand();
+            if (actions.canMoveInto(node.fullPath)) actions.moveInto(node.fullPath);
+            else actions.endDrag();
+            return;
+          }
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
           event.stopPropagation();
@@ -468,7 +587,7 @@ export function TreeNode({
             title={t("files.insertPath")}
             style={{
               position: "absolute",
-              right: !node.isDir ? 28 : 4,
+              right: !node.isDir ? 52 : 28,
               top: "50%",
               transform: "translateY(-50%)",
               display: "flex",
@@ -499,7 +618,7 @@ export function TreeNode({
             title={t("files.download")}
             style={{
               position: "absolute",
-              right: 4,
+              right: 28,
               top: "50%",
               transform: "translateY(-50%)",
               display: "flex",
@@ -525,6 +644,31 @@ export function TreeNode({
               <line x1="12" y1="15" x2="12" y2="3" />
             </svg>
           </a>
+        )}
+        {renameEditor && actions && (
+          <span className="file-tree-name-overlay">
+            <InlineNameInput
+              label={t("files.rename")}
+              initial={node.name}
+              isDir={node.isDir}
+              onSubmit={(name) => actions.submitName(renameEditor, name)}
+              onCancel={actions.cancelEdit}
+            />
+          </span>
+        )}
+        {actions && !renameEditor && (
+          <button
+            type="button"
+            className="file-tree-entry-actions"
+            title={t("files.more")}
+            aria-label={t("files.more")}
+            onKeyDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              const rect = event.currentTarget.getBoundingClientRect();
+              actions.openMenu(node, { x: rect.right, y: rect.bottom }, ensureExpanded);
+            }}
+          >⋯</button>
         )}
       </div>
       {node.isDir && open && pendingLinkTarget && (
@@ -590,6 +734,17 @@ export function TreeNode({
       )}
       {node.isDir && open && !pendingLinkTarget && (
         <div>
+          {folderEditor && actions && (
+            <div className="file-tree-name-row" style={{ paddingInlineStart: 8 + (depth + 1) * 14 }}>
+              <InlineNameInput
+                label={t("files.newFolder")}
+                initial=""
+                isDir
+                onSubmit={(name) => actions.submitName(folderEditor, name)}
+                onCancel={actions.cancelEdit}
+              />
+            </div>
+          )}
           {children.map((child) => (
             <TreeNode
               key={child.fullPath}
@@ -912,6 +1067,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   refreshKey,
   onAtMention,
   onAtMentions,
+  onEntryMoved,
+  onEntryDeleted,
   onUploadBusyChange,
   changesCollapsed,
   onChangesCountChange,
@@ -924,6 +1081,12 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
+  const [editor, setEditor] = useState<EntryEditor | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<FileNode | null>(null);
+  const [entryNotice, setEntryNotice] = useState<{ text: string; error?: boolean; undo?: () => void } | null>(null);
+  const draggingEntry = useRef<string | null>(null);
+  const currentCwd = useRef(cwd);
+  currentCwd.current = cwd;
   const [treeRefreshKey, setTreeRefreshKey] = useState(0);
   const [highlightedPaths, setHighlightedPaths] = useState<Set<string>>(new Set());
   const [gitFiles, setGitFiles] = useState<GitFileStatus[]>([]);
@@ -1059,7 +1222,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   }, []);
 
   const performUpload = useCallback(async (
-    files: File[],
+    files: UploadItem[],
     strategy: UploadConflictStrategy,
     directory: string,
   ) => {
@@ -1091,7 +1254,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     }
   }, [applyUploadResult]);
 
-  const prepareUpload = useCallback(async (files: File[], directory: string) => {
+  const prepareUpload = useCallback(async (files: UploadItem[], directory: string) => {
     if (files.length === 0 || uploadBusy) return;
     setUploadSummary(null);
     setHighlightedPaths(new Set());
@@ -1106,7 +1269,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fileNames: files.map((file) => file.name) }),
+          body: JSON.stringify({ paths: files.map((item) => item.path) }),
         },
       );
       const data = await res.json().catch(() => ({})) as UploadResponse;
@@ -1133,14 +1296,21 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const handleUploadInput = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    void prepareUpload(files, cwd);
+    void prepareUpload(fileUploadItems(files), cwd);
   }, [cwd, prepareUpload]);
 
+  const startCreateFolder = useCallback((directory: string) => {
+    setSearchQuery("");
+    if (directory !== cwd) setExpandedPaths((paths) => new Set([...paths, directory]));
+    setEditor({ kind: "create", path: directory });
+  }, [cwd]);
+
   useImperativeHandle(ref, () => ({
+    createFolder() { startCreateFolder(cwd); },
     openUploadPicker() {
       if (!uploadBusy) uploadInputRef.current?.click();
     },
-  }), [uploadBusy]);
+  }), [cwd, startCreateFolder, uploadBusy]);
 
   useEffect(() => {
     onUploadBusyChange?.(uploadBusy);
@@ -1154,6 +1324,10 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
     // Reset expanded state only when cwd changes, not on refreshKey bumps
     if (cwdChanged) {
+      setEditor(null);
+      setDeleteTarget(null);
+      setEntryNotice(null);
+      draggingEntry.current = null;
       setExpandedPaths(new Set());
       setHighlightedPaths(new Set());
       setUploadSummary(null);
@@ -1234,6 +1408,94 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     setDropTargetPath(null);
   }, []);
 
+  const performMove = useCallback(async function move(from: string, directory: string, name: string, withUndo = true) {
+    const to = joinFilePath(directory, name);
+    try {
+      await moveFileEntry(from, directory, name);
+      onEntryMoved?.(from, to);
+      if (currentCwd.current !== cwd) return;
+      setExpandedPaths((paths) => new Set([...paths].map((path) => movedFilePath(path, from, to) ?? path)));
+      setTreeRefreshKey((key) => key + 1);
+      setEntryNotice(withUndo ? {
+        text: directory === getFileDirectory(from)
+          ? t("files.renamedTo", { name })
+          : t("files.movedTo", { name, directory: getRelativeFilePath(directory, cwd) || getFileName(cwd) }),
+        undo: () => void move(to, getFileDirectory(from), getFileName(from), false),
+      } : null);
+    } catch (failure) {
+      if (currentCwd.current === cwd) setEntryNotice({ text: String(failure), error: true });
+    }
+  }, [cwd, onEntryMoved, t]);
+
+  const submitName = useCallback((target: EntryEditor, name: string) => {
+    setEditor(null);
+    if (target.kind === "rename") {
+      void performMove(target.path, getFileDirectory(target.path), name);
+      return;
+    }
+    void createFolder(target.path, name).then(() => {
+      if (currentCwd.current === cwd) setTreeRefreshKey((key) => key + 1);
+    }, (failure: unknown) => {
+      if (currentCwd.current === cwd) setEntryNotice({ text: String(failure), error: true });
+    });
+  }, [cwd, performMove]);
+
+  const confirmDelete = useCallback(async (node: FileNode) => {
+    setDeleteTarget(null);
+    try {
+      await deleteFileEntry(node.fullPath);
+      onEntryDeleted?.(node.fullPath);
+      if (currentCwd.current !== cwd) return;
+      setExpandedPaths((paths) => new Set([...paths].filter((path) => movedFilePath(path, node.fullPath, node.fullPath) === null)));
+      setTreeRefreshKey((key) => key + 1);
+      setEntryNotice({ text: t("files.deletedEntry", { name: node.name }) });
+    } catch (failure) {
+      if (currentCwd.current === cwd) setEntryNotice({ text: String(failure), error: true });
+    }
+  }, [cwd, onEntryDeleted, t]);
+
+  const openEntryMenu = useCallback((node: FileNode, at: { x: number; y: number }, ensureExpanded: () => void) => {
+    const items: NativeMenuEntry[] = [];
+    if (node.isDir && !node.outsideLinkTarget) {
+      items.push({ label: t("files.newFolder"), onSelect: () => {
+        ensureExpanded();
+        startCreateFolder(node.fullPath);
+      } });
+    }
+    items.push(
+      { label: t("files.rename"), onSelect: () => setEditor({ kind: "rename", path: node.fullPath }) },
+      { label: t("files.delete"), onSelect: () => setDeleteTarget(node) },
+    );
+    openDomMenu(items, at);
+  }, [startCreateFolder, t]);
+
+  const canMoveInto = useCallback((directory: string) => {
+    const path = draggingEntry.current;
+    return path !== null && getFileDirectory(path) !== directory && movedFilePath(directory, path, path) === null;
+  }, []);
+
+  const endEntryDrag = useCallback(() => {
+    draggingEntry.current = null;
+    setDropTargetPath(null);
+  }, []);
+
+  const moveInto = useCallback((directory: string) => {
+    const from = draggingEntry.current;
+    if (from && canMoveInto(directory)) void performMove(from, directory, getFileName(from));
+    endEntryDrag();
+  }, [canMoveInto, endEntryDrag, performMove]);
+
+  const actions = useMemo(() => ({
+    editor,
+    openMenu: openEntryMenu,
+    cancelEdit: () => setEditor(null),
+    submitName,
+    startDrag: (path: string) => { draggingEntry.current = path; },
+    endDrag: endEntryDrag,
+    canMoveInto,
+    moveInto,
+  }), [canMoveInto, editor, endEntryDrag, moveInto, openEntryMenu, submitName]);
+
   const handleExplorerDragEnter = useCallback((event: React.DragEvent) => {
     if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
@@ -1242,13 +1504,19 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   }, []);
 
   const handleExplorerDragOver = useCallback((event: React.DragEvent) => {
+    if (event.dataTransfer.types.includes(FILE_ENTRY_DRAG_MIME) && canMoveInto(cwd)) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      setDropTargetPath(null);
+      return;
+    }
     if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
     // Folder rows stop dragover propagation, so this runs only over the
     // panel background: those uploads go to the project root.
     setDropTargetPath((prev) => (prev === null ? prev : null));
-  }, []);
+  }, [canMoveInto, cwd]);
 
   const handleExplorerDragLeave = useCallback(() => {
     if (fileDragDepthRef.current <= 0) return;
@@ -1261,24 +1529,28 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
   const handleDropFiles = useCallback((directory: string, items: DroppedItem[]) => {
     resetFileDrag();
-    // The endpoint writes files only: a dropped folder would fail the whole
-    // upload, so folders are left out with the chat drop's notice.
-    const files = items.flatMap((item) => (item.kind === "file" ? [item.file] : []));
-    const folders = items.flatMap((item) => (item.kind === "folder" ? [item.name] : []));
-    void prepareUpload(files, directory).then(() => {
-      if (folders.length === 0) return;
-      const notice = t("chat.dropFoldersUnsupported", { names: folders.join(", ") });
-      // An error from this upload says why its files did not land: keep it.
-      setUploadError((error) => (error && files.length > 0 ? error : notice));
+    void collectDroppedItems(items).then(async ({ items: files, empty, failed }) => {
+      await prepareUpload(files, directory);
+      const notice = [
+        ...(empty.length ? [t("files.folderEmpty", { names: empty.join(", ") })] : []),
+        ...failed.map(({ name, error }) => `${name}: ${error}`),
+      ].join("\n");
+      if (notice) setUploadError((previous) => previous ?? notice);
     });
   }, [prepareUpload, resetFileDrag, t]);
 
   const handleExplorerDrop = useCallback((event: React.DragEvent) => {
+    if (event.dataTransfer.types.includes(FILE_ENTRY_DRAG_MIME) && draggingEntry.current) {
+      event.preventDefault();
+      event.stopPropagation();
+      moveInto(cwd);
+      return;
+    }
     if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
     event.stopPropagation();
     handleDropFiles(dropTargetPath ?? cwd, droppedItems(event.dataTransfer));
-  }, [cwd, dropTargetPath, handleDropFiles]);
+  }, [cwd, dropTargetPath, handleDropFiles, moveInto]);
 
   const handleDropTargetChange = useCallback((path: string | null) => {
     setDropTargetPath((prev) => (prev === path ? prev : path));
@@ -1294,6 +1566,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   }, [cwd, onAtMentions, uploadSummary]);
 
   return (
+    <FileTreeActions.Provider value={actions}>
     <div
       style={{ minHeight: "100%" }}
       onDragEnter={handleExplorerDragEnter}
@@ -1302,6 +1575,30 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       onDrop={handleExplorerDrop}
     >
       <input ref={uploadInputRef} type="file" multiple hidden onChange={handleUploadInput} />
+      {editor?.kind === "create" && editor.path === cwd && (
+        <div className="file-tree-name-row">
+          <InlineNameInput label={t("files.newFolder")} initial="" isDir onSubmit={(name) => submitName(editor, name)} onCancel={actions.cancelEdit} />
+        </div>
+      )}
+      {deleteTarget && (
+        <div className="file-tree-operation-notice" role="group" aria-label={t("files.deleteHeading", { name: deleteTarget.name })}>
+          <strong>{t("files.deleteHeading", { name: deleteTarget.name })}</strong>
+          <span>{t(deleteTarget.isDir ? "files.deleteFolderNote" : "files.deleteNote")}</span>
+          <div>
+            <button type="button" onClick={() => setDeleteTarget(null)}>{t("sidebar.cancel")}</button>
+            <button type="button" className="file-tree-delete-confirm" onClick={() => void confirmDelete(deleteTarget)}>{t("files.delete")}</button>
+          </div>
+        </div>
+      )}
+      {entryNotice && (
+        <div className="file-tree-operation-notice" role={entryNotice.error ? "alert" : "status"}>
+          <span>{entryNotice.text}</span>
+          <div>
+            {entryNotice.undo && <button type="button" onClick={entryNotice.undo}>{t("files.undo")}</button>}
+            <DismissButton onClick={() => setEntryNotice(null)} title={t("files.dismissError")} />
+          </div>
+        </div>
+      )}
       {showUploadFeedback && (
         <div style={{ padding: "6px 8px", borderBottom: "var(--hairline) solid var(--border)" }}>
         {uploadBusy && (
@@ -1611,5 +1908,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         </div>
       )}
     </div>
+    </FileTreeActions.Provider>
   );
 });

@@ -10284,7 +10284,7 @@ html.native-desktop :is(
   border: var(--hairline) solid var(--border);
   border-bottom: 0;
   border-radius: 18px 18px 0 0;
-  background: var(--surface);
+  background: var(--composer-surface);
 }
 .composer-outbox + .chat-composer { position: relative; }
 .composer-outbox-row {
@@ -12246,3 +12246,69 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
 }
 .thinking-refusal-action:hover { background: var(--bg-hover); }
 .thinking-refusal-action:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+
+/* Explorer file operations and slash argument completion */
+.composer-argument-menu {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + 8px);
+  z-index: 121;
+  max-height: min(48dvh, 360px);
+  overflow-y: auto;
+}
+
+.file-tree-entry-actions {
+  position: absolute;
+  inset-inline-end: 4px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.file-tree-entry-actions:hover,
+.file-tree-entry-actions:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.file-tree-name-overlay {
+  position: absolute;
+  inset-inline: 24px 4px;
+  display: flex;
+}
+
+.file-tree-name-row { padding: 2px 4px 2px 8px; }
+
+.file-tree-rename {
+  width: 100%;
+  min-width: 0;
+  padding: 2px 5px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.file-tree-operation-notice {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+  border-bottom: var(--hairline) solid var(--border);
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+
+.file-tree-operation-notice > div {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 6px;
+}
+
+.file-tree-delete-confirm { color: var(--danger); }

@@ -31,6 +31,11 @@ function memo(fn, deps) {
 }
 export const useMemo = memo;
 export function useCallback(fn, deps) { return memo(() => fn, deps); }
+export function useReducer(reducer, initial) {
+  const [state, setState] = useState(initial);
+  const dispatch = useCallback((action) => setState((previous) => reducer(previous, action)), [reducer]);
+  return [state, dispatch];
+}
 function effect(fn, deps) {
   const instance = current;
   const entry = slot(() => ({ deps: undefined, cleanup: undefined, effect: true }));

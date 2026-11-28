@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, type MouseEvent } from "react";
+import type { FileLineLocation } from "@/lib/file-links";
 import { useI18n } from "@/hooks/useI18n";
 import { copyText } from "@/lib/clipboard";
 import { canUseNativeMenu, showNativeMenu } from "@/lib/desktop-menu";
@@ -69,7 +70,7 @@ export interface FileMenuTarget {
   filePath: string;
   /** PDF page fragment of a markdown link, handed back to `onOpenFile`. */
   page?: number;
-  line?: number;
+  line?: FileLineLocation;
   /**
    * The path is only a guess (inline code): ask the server whether the file
    * exists, and when it does not, leave the right-click to the plain
@@ -84,7 +85,7 @@ export interface FileMenuTarget {
  * browser it does nothing, so the browser's own menu stays.
  */
 export function useFileContextMenu(
-  onOpenFile?: (filePath: string, page?: number, line?: number) => void,
+  onOpenFile?: (filePath: string, page?: number, line?: FileLineLocation) => void,
 ): (event: MouseEvent, target: FileMenuTarget) => void {
   const { t } = useI18n();
 

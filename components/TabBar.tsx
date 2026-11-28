@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 import { getFileIcon } from "./FileIcons";
 import { useI18n } from "@/hooks/useI18n";
+import type { FileLineRange } from "@/lib/file-links";
 import type { FileViewerDisplayMode, FileViewerState } from "@/lib/file-viewer-state";
 
 export interface Tab {
@@ -17,6 +18,7 @@ export interface Tab {
   /** PDF page requested by the link that opened this tab (`#page=N`). */
   page?: number;
   line?: number;
+  lines?: FileLineRange;
   viewerState?: FileViewerState;
   viewerRevision?: number;
 }

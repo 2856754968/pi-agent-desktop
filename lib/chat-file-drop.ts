@@ -1,4 +1,4 @@
-import { buildFileAtMentionsText } from "./file-fuzzy";
+import { buildAtMentionsText } from "./file-fuzzy";
 import {
   PROJECT_UPLOAD_MAX_FILE_BYTES,
   PROJECT_UPLOAD_MAX_TOTAL_BYTES,
@@ -85,7 +85,7 @@ export async function importDroppedProjectFiles(
   const mentionPaths = mentionPathsForUploadResult(data);
 
   return {
-    mentionText: buildFileAtMentionsText(mentionPaths),
+    mentionText: buildAtMentionsText(mentionPaths.map((path) => ({ path, isDir: false }))),
     uploaded,
     skipped,
     errors,

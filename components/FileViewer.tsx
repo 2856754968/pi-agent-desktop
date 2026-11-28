@@ -19,7 +19,7 @@ import {
 import { encodeFilePathForApi, getFileDirectory, getFileName, getRelativeFilePath } from "@/lib/file-paths";
 import { DelimitedTable } from "./DelimitedTable";
 import { isDelimitedTablePath } from "@/lib/delimited-table";
-import { parseFileLine, parsePdfPageFragment, resolveLocalFileHref, shouldOpenLocalFileInApp } from "@/lib/file-links";
+import { type FileLineLocation, parseFileLineLocation, parsePdfPageFragment, resolveLocalFileHref, shouldOpenLocalFileInApp } from "@/lib/file-links";
 import { parseFrontmatter } from "@/lib/frontmatter";
 import { markdownPreviewRehypePlugins, markdownPreviewRemarkPlugins, markdownUrlTransform, normalizeDisplayMath } from "@/lib/markdown";
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
@@ -44,7 +44,7 @@ interface Props {
   filePath: string;
   cwd?: string;
   sourceSessionId?: string | null;
-  onOpenFile?: (filePath: string, page?: number, line?: number) => void;
+  onOpenFile?: (filePath: string, page?: number, line?: FileLineLocation) => void;
   onMentionLines?: (relativePath: string, startLine: number, endLine: number) => void;
   /** Insert this file's relative path into the chat input (@ mention). */
   onAtMention?: (relativePath: string, isDir: boolean) => void;
@@ -52,7 +52,7 @@ interface Props {
   initialDisplayMode?: DisplayMode;
   /** PDF page to open on first render (`#page=N` from a markdown link). */
   initialPage?: number;
-  initialLine?: number;
+  initialLine?: FileLineLocation;
   initialState?: FileViewerState;
   onStateChange?: (state: FileViewerState) => void;
   watchEnabled?: boolean;
@@ -1514,15 +1514,17 @@ function TextFileViewer({
   ]);
 
   useEffect(() => {
-    const requestedLine = lineJumpPendingRef.current;
+    const requestedLocation = lineJumpPendingRef.current;
     const root = contentRef.current;
-    if (!requestedLine || loading || error || !data || !root || effectiveDisplayMode !== "source") return;
+    if (!requestedLocation || loading || error || !data || !root || effectiveDisplayMode !== "source") return;
+    const requestedStart = typeof requestedLocation === "number" ? requestedLocation : requestedLocation.start;
+    const requestedEnd = typeof requestedLocation === "number" ? requestedLocation : requestedLocation.end;
     // Files are paginated. Fetch through the destination before attempting the jump.
-    if (requestedLine > sourceLines.length && data.nextOffset != null) {
+    if (requestedEnd > sourceLines.length && data.nextOffset != null) {
       void fetchContent(filePath, data.nextOffset);
       return;
     }
-    const line = Math.min(requestedLine, sourceLines.length);
+    const line = Math.min(requestedStart, sourceLines.length);
     const target = root.querySelector<HTMLElement>(`[data-line-number="${line}"]`);
     if (!target) return;
     root.scrollTop += target.getBoundingClientRect().top - root.getBoundingClientRect().top
@@ -1531,7 +1533,15 @@ function TextFileViewer({
     scrollRestorePendingRef.current = false;
     lineJumpPendingRef.current = undefined;
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!motion) target.animate([{ backgroundColor: "var(--bg-selected)" }, { backgroundColor: "transparent" }], { duration: 1800 });
+    if (!motion) {
+      const end = Math.min(requestedEnd, sourceLines.length);
+      for (const row of root.querySelectorAll<HTMLElement>("[data-line-number]")) {
+        const number = Number(row.dataset.lineNumber);
+        if (number >= line && number <= end) {
+          row.animate([{ backgroundColor: "var(--bg-selected)" }, { backgroundColor: "transparent" }], { duration: 1800 });
+        }
+      }
+    }
   }, [data, effectiveDisplayMode, error, fetchContent, filePath, loading, sourceLines.length]);
 
   if (loading || (requestedInitialDisplayMode === "diff" && gitDiffLoading && !data)) {
@@ -1797,7 +1807,7 @@ function TextFileViewer({
                   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
                     if (!shouldOpenLocalFileInApp(event)) return;
                     event.preventDefault();
-                    onOpenFile(linkedFile, parsePdfPageFragment(href) ?? undefined, parseFileLine(href));
+                    onOpenFile(linkedFile, parsePdfPageFragment(href) ?? undefined, parseFileLineLocation(href));
                   };
 
                   return <a href={href} {...props} onClick={handleClick}>{children}</a>;

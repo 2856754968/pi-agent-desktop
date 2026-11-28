@@ -1,3 +1,4 @@
+import { fileSymlinksAvailable, linkDirectory } from "../../../../scripts/test-platform.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
@@ -33,7 +34,7 @@ for (const [name, content] of Object.entries(documents)) {
   await writeFile(join(skillDir, name), content);
 }
 await writeFile(join(skillDir, "unsupported.txt"), "not Markdown");
-await symlink(join(skillDir, "unsupported.txt"), join(skillDir, "text.md"));
+if (fileSymlinksAvailable) await symlink(join(skillDir, "unsupported.txt"), join(skillDir, "text.md"));
 await mkdir(join(skillDir, "directory.md"));
 await writeFile(join(skillDir, "limit.md"), "x".repeat(1024 * 1024));
 await writeFile(join(skillDir, "large.md"), "x".repeat(1024 * 1024 + 1));
@@ -43,13 +44,13 @@ await writeFile(join(outsideDir, "secret.md"), "PRIVATE CONTENT");
 // Prefix sibling is not contained in the root either.
 await mkdir(`${skillDir}-sibling`);
 await writeFile(join(`${skillDir}-sibling`, "secret.md"), "PRIVATE CONTENT");
-await symlink(join(outsideDir, "secret.md"), join(skillDir, "escape.md"));
-await symlink(outsideDir, join(skillDir, "escape-dir"));
-await symlink(`${skillDir}-sibling`, join(skillDir, "prefix-dir"));
-await symlink(join(skillDir, "references"), join(skillDir, "inside-dir"));
-await symlink(join(skillDir, "references", "other.markdown"), join(skillDir, "inside.md"));
-await symlink(join(root, "missing.md"), join(skillDir, "dangling.md"));
-await symlink("loop.md", join(skillDir, "loop.md"));
+if (fileSymlinksAvailable) await symlink(join(outsideDir, "secret.md"), join(skillDir, "escape.md"));
+await linkDirectory(outsideDir, join(skillDir, "escape-dir"));
+await linkDirectory(`${skillDir}-sibling`, join(skillDir, "prefix-dir"));
+await linkDirectory(join(skillDir, "references"), join(skillDir, "inside-dir"));
+if (fileSymlinksAvailable) await symlink(join(skillDir, "references", "other.markdown"), join(skillDir, "inside.md"));
+if (fileSymlinksAvailable) await symlink(join(root, "missing.md"), join(skillDir, "dangling.md"));
+if (fileSymlinksAvailable) await symlink("loop.md", join(skillDir, "loop.md"));
 if (process.platform !== "win32") execFileSync("mkfifo", [join(skillDir, "pipe.md")]);
 await writeFile(join(skillDir, "unreadable.md"), "PRIVATE CONTENT");
 await chmod(join(skillDir, "unreadable.md"), 0);
@@ -59,8 +60,8 @@ const linkedSkillPath = join(skillsDir, "linked", "SKILL.md");
 await mkdir(linkedDir);
 await writeFile(join(linkedDir, "SKILL.md"), "---\nname: linked\ndescription: Linked skill\n---\n# Linked\n");
 await writeFile(join(linkedDir, "reference.md"), "# Linked reference\n");
-await symlink(join(outsideDir, "secret.md"), join(linkedDir, "escape.md"));
-await symlink(linkedDir, join(skillsDir, "linked"));
+if (fileSymlinksAvailable) await symlink(join(outsideDir, "secret.md"), join(linkedDir, "escape.md"));
+await linkDirectory(linkedDir, join(skillsDir, "linked"));
 
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
 const { allowFileRoot, getAllowedFileRoots, isExistingFilePathAllowed } = await jiti.import("../../../../lib/file-access.ts");
@@ -139,10 +140,10 @@ test("rejects parent, absolute, Windows, URL, backslash and NUL paths", async ()
 });
 
 test("rejects unsupported extensions, missing documents, directories and oversized files", async () => {
-  for (const document of ["", "unsupported.txt", "SKILL", "references", "SKILL.md.html", "SKILL.md#heading", "text.md"]) {
+  for (const document of ["", "unsupported.txt", "SKILL", "references", "SKILL.md.html", "SKILL.md#heading", ...(fileSymlinksAvailable ? ["text.md"] : [])]) {
     await assertError(await getContent(skillPath, { document }), 415);
   }
-  for (const document of ["missing.md", "missing/file.md", "unsupported.txt/child.md", "dangling.md", "loop.md"]) {
+  for (const document of ["missing.md", "missing/file.md", "unsupported.txt/child.md", ...(fileSymlinksAvailable ? ["dangling.md", "loop.md"] : [])]) {
     await assertError(await getContent(skillPath, { document }), 404);
   }
   await assertError(await getContent(skillPath, { document: "directory.md" }), 400);
@@ -160,12 +161,12 @@ test("rejects unsupported extensions, missing documents, directories and oversiz
 });
 
 test("permits contained symlinks but refuses file, directory and prefix-sibling escapes", async () => {
-  for (const document of ["inside.md", "inside-dir/other.markdown"]) {
+  for (const document of ["inside-dir/other.markdown", ...(fileSymlinksAvailable ? ["inside.md"] : [])]) {
     const response = await getContent(skillPath, { document });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { content: documents["references/other.markdown"] });
   }
-  for (const document of ["escape.md", "escape-dir/secret.md", "prefix-dir/secret.md"]) {
+  for (const document of ["escape-dir/secret.md", "prefix-dir/secret.md", ...(fileSymlinksAvailable ? ["escape.md"] : [])]) {
     await assertError(await getContent(skillPath, { document }), 403);
   }
 });
@@ -174,7 +175,7 @@ test("permits a symlink skill root without granting broader file access", async 
   const response = await getContent(linkedSkillPath, { document: "reference.md" });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { content: "# Linked reference\n" });
-  await assertError(await getContent(linkedSkillPath, { document: "escape.md" }), 403);
+  if (fileSymlinksAvailable) await assertError(await getContent(linkedSkillPath, { document: "escape.md" }), 403);
   assert.equal(isExistingFilePathAllowed(linkedDir, await getAllowedFileRoots()), false);
 });
 

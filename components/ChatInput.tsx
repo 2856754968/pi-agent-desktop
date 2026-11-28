@@ -9,6 +9,7 @@ import type { TextContent, UserMessage } from "@/lib/types";
 import {
   clearDraft,
   getDraft,
+  holdStoredDraft,
   mergeRestoredSubmissionDraft,
   mergeRestoredSubmissionText,
   rekeyDraft as rekeyStoredDraft,
@@ -71,6 +72,116 @@ export interface AttachedImage {
   data: string;   // base64, no prefix
   mimeType: string;
   previewUrl: string; // object URL for display
+}
+
+export interface ArgumentCompletionTarget {
+  commandName: string;
+  prefix: string;
+  start: number;
+  end: number;
+}
+
+export function argumentCompletionSnapshotKey(value: string, start: number, end: number, draftKey: string | undefined): string {
+  return JSON.stringify([value, start, end, draftKey]);
+}
+
+export function argumentCompletionSnapshotIsCurrent(storedSnapshot: string | null, currentSnapshot: string | null): boolean {
+  return storedSnapshot !== null && storedSnapshot === currentSnapshot;
+}
+
+export function argumentCompletionIsSuppressed(snapshot: string, suppressedSnapshot: string | null): boolean {
+  return snapshot === suppressedSnapshot;
+}
+
+export function ownsArgumentCompletionRequest(
+  requestId: number,
+  currentRequestId: number,
+  controller: AbortController,
+  currentController: AbortController | null,
+): boolean {
+  return requestId === currentRequestId && controller === currentController;
+}
+
+export function argumentCompletionOwnsEscape(input: {
+  visibleResults: boolean;
+  pendingRequest: boolean;
+  snapshot: string | null;
+  suppressedSnapshot: string | null;
+}): boolean {
+  return input.visibleResults || (input.pendingRequest && input.snapshot !== null && input.suppressedSnapshot !== input.snapshot);
+}
+
+export function getArgumentCompletionTarget(value: string, caret: number): ArgumentCompletionTarget | null {
+  const beforeCaret = value.slice(0, caret);
+  const leadingTrim = beforeCaret.length - beforeCaret.trimStart().length;
+  const commandText = beforeCaret.trimStart();
+  if (!commandText.startsWith("/")) return null;
+  const separator = commandText.indexOf(" ");
+  if (separator <= 0) return null;
+  return {
+    commandName: commandText.slice(1, separator),
+    prefix: commandText.slice(separator + 1),
+    start: leadingTrim + separator + 1,
+    end: caret,
+  };
+}
+
+export function replaceArgumentCompletion(
+  textarea: HTMLTextAreaElement,
+  target: ArgumentCompletionTarget,
+  value: string,
+  draftKey: string | undefined,
+  afterNativeInput: (snapshot: string) => void,
+): string {
+  replaceTextareaRange(textarea, target.start, target.end, value);
+  const snapshot = argumentCompletionSnapshotKey(textarea.value, textarea.selectionStart, textarea.selectionEnd, draftKey);
+  afterNativeInput(snapshot);
+  return snapshot;
+}
+
+// Plain replacement for when execCommand is unavailable or refuses: no undo
+// entry, but the mention still lands and React's onChange still fires.
+function setTextareaRange(textarea: HTMLTextAreaElement, start: number, end: number, text: string): void {
+  textarea.setRangeText(text, start, end, "end");
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+// Replace [start, end) with `text` as native edits so the textarea's own
+// undo/redo history records them. With a collapsed caret inside the range the
+// typed prefix is deleted and the tail forward-deleted, so undo returns to
+// what the user had typed.
+export function replaceTextareaRange(
+  textarea: HTMLTextAreaElement,
+  start: number,
+  end: number,
+  text: string,
+  cursorOffset = text.length,
+): void {
+  const selectionStart = textarea.selectionStart;
+  const selectionEnd = textarea.selectionEnd;
+  textarea.focus();
+
+  if (selectionStart === selectionEnd && start <= selectionStart && end >= selectionEnd) {
+    const finalLength = textarea.value.length - (end - start) + text.length;
+    for (let edits = selectionStart - start; edits > 0 && textarea.selectionStart > start; edits--) {
+      if (!document.execCommand("delete")) break;
+    }
+    if (document.execCommand("insertText", false, text)) {
+      for (let edits = end - selectionEnd; edits > 0 && textarea.value.length > finalLength; edits--) {
+        if (!document.execCommand("forwardDelete")) break;
+      }
+    } else {
+      // Whatever prefix the deletes left is still in [start, caret); the tail is untouched.
+      setTextareaRange(textarea, start, textarea.selectionStart + (end - selectionEnd), text);
+    }
+  } else {
+    textarea.setSelectionRange(start, end);
+    if (!document.execCommand("insertText", false, text)) setTextareaRange(textarea, start, end, text);
+  }
+
+  if (cursorOffset !== text.length) {
+    textarea.setSelectionRange(start + cursorOffset, start + cursorOffset);
+  }
 }
 
 interface Props {
@@ -152,6 +263,8 @@ interface Props {
   onRecallQueue?: () => void;
   slashCommands?: SlashCommandInfo[];
   slashCommandsLoading?: boolean;
+  extensionUiOpen?: boolean;
+  onGetArgumentCompletions?: (name: string, prefix: string, signal: AbortSignal) => Promise<Array<{ value: string; label: string; description?: string }> | null>;
   onLoadSlashCommands?: () => Promise<SlashCommandInfo[]> | SlashCommandInfo[];
   onBuiltinCommand?: (message: string) => Promise<BuiltinSlashCommandResult>;
   onAudioUnlock?: () => void;
@@ -184,6 +297,8 @@ interface Props {
 
 export interface ChatInputHandle {
   insertText: (text: string) => void;
+  setText: (text: string) => void;
+  pasteText: (text: string) => void;
   /** C3: a quote at the caret, starting a paragraph of its own. */
   insertQuote: (text: string) => void;
   insertIfEmpty: (text: string) => void;
@@ -244,6 +359,42 @@ export function replaceLinksWithMarkdown(
   }
 
   return replaced ? result + text.slice(searchFrom) : null;
+}
+
+/**
+ * The height comes from the value, not from scrollHeight: a wrapped
+ * placeholder counts toward scrollHeight too, so an empty box would grow to
+ * its own hint's lines. Only typed text scrolls, so a placeholder that
+ * overflows the box stays cut off instead of showing a scrollbar.
+ *
+ * The "auto" step clamps scrollTop to 0, so the scroll the browser gave the
+ * caret is captured first and restored last; a caret at the end follows the
+ * end of the text instead.
+ */
+export function autoGrowTextarea(ta: HTMLTextAreaElement): void {
+  // The "auto" step fits the whole text, which clamps scrollTop to 0; keep the
+  // scroll the browser gave the caret (typing at the end had already scrolled
+  // it into view), or the capped height hides the caret again.
+  const scrollTop = ta.scrollTop;
+  ta.style.height = "auto";
+  ta.style.height = `${ta.value ? Math.min(ta.scrollHeight, 200) : ta.clientHeight}px`;
+  ta.style.overflowY = ta.value && ta.scrollHeight > ta.clientHeight ? "auto" : "hidden";
+  ta.scrollTop = scrollTop;
+  // A re-wrap with no keystroke (the run's buttons narrowing the composer, a
+  // font change) brings no browser caret scroll, so the old offset can leave an
+  // end caret below the fold.
+  if (ta.value) scrollTextareaCaretIntoView(ta);
+}
+
+/**
+ * A programmatic value change (history restore, draft restore, follow-up
+ * prepend, pasted markdown) moves the caret without a native edit, so nothing
+ * scrolls it into view. A textarea cannot report its caret's pixel position,
+ * so only the common case is handled: a caret at the very end scrolls an
+ * overflowing box to its bottom.
+ */
+export function scrollTextareaCaretIntoView(ta: HTMLTextAreaElement): void {
+  if (ta.selectionEnd === ta.value.length) ta.scrollTop = ta.scrollHeight;
 }
 
 function getVisibleTopBoundary(element: HTMLElement): number {
@@ -831,7 +982,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   savedDefaultThinkingLevel, onSetDefaultThinkingLevel,
   retryInfo, onAbortRetry, routedModel, branchSummaryPending = false, onAbortBranchSummary, automation, onSetAutomation, queuedMessages, onQueuedMessageAction, inputHistory = [], onRecallQueue,
-  slashCommands, slashCommandsLoading, onLoadSlashCommands,
+  slashCommands, slashCommandsLoading, onLoadSlashCommands, onGetArgumentCompletions, extensionUiOpen = false,
   onBuiltinCommand,
   onAudioUnlock,
   onPromptWithStreamingBehavior,
@@ -920,6 +1071,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [historyActiveIndex, setHistoryActiveIndex] = useState(0);
   const [builtinCommandPending, setBuiltinCommandPending] = useState(false);
   const builtinCommandPendingRef = useRef(false);
+  const builtinCommandFocusRef = useRef<HTMLTextAreaElement | null>(null);
   const [fileIndex, setFileIndex] = useState<{ cwd: string; entries: FileIndexEntry[]; truncated: boolean } | null>(null);
   const [fileIndexLoading, setFileIndexLoading] = useState(false);
   const [atServerResult, setAtServerResult] = useState<{ cwd: string; query: string; matches: FileIndexEntry[] } | null>(null);
@@ -939,6 +1091,16 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const automationDropdownRef = useRef<HTMLDivElement>(null);
   const controlsMenuRef = useRef<HTMLDivElement>(null);
   const historyMenuRef = useRef<HTMLDivElement>(null);
+  const [argumentCompletions, setArgumentCompletions] = useState<Array<{ value: string; label: string; description?: string }>>([]);
+  const [argumentCompletionIndex, setArgumentCompletionIndex] = useState(0);
+  const [argumentCaretRevision, setArgumentCaretRevision] = useState(0);
+  const argumentCompletionRequestRef = useRef(0);
+  const argumentCompletionAbortRef = useRef<AbortController | null>(null);
+  const argumentCompletionSnapshotRef = useRef<string | null>(null);
+  const argumentCompletionRequestSnapshotRef = useRef<string | null>(null);
+  const argumentCompletionSuppressedRef = useRef<string | null>(null);
+  const argumentCompletionItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
   const isComposingRef = useRef(false);
   const lastCompositionEndAtRef = useRef(0);
   const slashCommandsRequestedRef = useRef(false);
@@ -1030,6 +1192,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         if (!ta) return;
         ta.focus();
         ta.setSelectionRange(combined.length, combined.length);
+        scrollTextareaCaretIntoView(ta);
         ta.style.height = "auto";
         ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
       });
@@ -1136,9 +1299,34 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         if (!ta) return;
         ta.focus();
         ta.setSelectionRange(ta.value.length, ta.value.length);
+        scrollTextareaCaretIntoView(ta);
         ta.style.height = "auto";
         ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
       });
+    },
+    setText(text: string) {
+      const textarea = textareaRef.current;
+      if (textarea) {
+        textarea.setSelectionRange(0, textarea.value.length);
+        replaceTextareaRange(textarea, 0, textarea.value.length, text);
+      }
+      valueRef.current = text;
+      setValue(text);
+      setAtQuery(null);
+      setHashQuery(null);
+    },
+    pasteText(text: string) {
+      if (!text) return;
+      const textarea = textareaRef.current;
+      if (textarea) {
+        replaceTextareaRange(textarea, textarea.selectionStart, textarea.selectionEnd, text);
+        valueRef.current = textarea.value;
+      } else {
+        valueRef.current += text;
+      }
+      setValue(valueRef.current);
+      setAtQuery(null);
+      setHashQuery(null);
     },
     insertText(text: string) {
       const ta = textareaRef.current;
@@ -1350,8 +1538,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const resizeTextarea = useCallback(() => {
     const ta = textareaRef.current;
     if (!ta) return;
-    ta.style.height = "auto";
-    if (ta.value) ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+    if (ta.value) autoGrowTextarea(ta);
+    else {
+      ta.style.height = "auto";
+      ta.style.overflowY = "hidden";
+    }
   }, []);
 
   useLayoutEffect(resizeTextarea, [value, fontSize, resizeTextarea]);
@@ -1395,17 +1586,40 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     };
   }, []);
 
+  useLayoutEffect(() => {
+    if (builtinCommandPending) {
+      const cancelRestore = (event: PointerEvent) => {
+        if (event.target !== builtinCommandFocusRef.current) builtinCommandFocusRef.current = null;
+      };
+      document.addEventListener("pointerdown", cancelRestore, true);
+      return () => document.removeEventListener("pointerdown", cancelRestore, true);
+    }
+    const textarea = builtinCommandFocusRef.current;
+    builtinCommandFocusRef.current = null;
+    // Disabling the fieldset blurs its editor. Wait for the enabling commit,
+    // and leave focus alone if the command or the user moved it elsewhere.
+    if (textarea?.isConnected && document.activeElement === document.body
+      && !document.querySelector('[aria-modal="true"]')) {
+      textarea.focus({ preventScroll: true });
+    }
+  }, [builtinCommandPending]);
+
   const runBuiltinCommand = useCallback(async (msg: string): Promise<boolean> => {
     if (attachedImages.length || attachedFilesRef.current.length || !msg.startsWith("/") || !onBuiltinCommand) return false;
     if (builtinCommandPendingRef.current) return true;
+    builtinCommandFocusRef.current = document.activeElement === textareaRef.current ? textareaRef.current : null;
     builtinCommandPendingRef.current = true;
     setBuiltinCommandPending(true);
+    const commandDraftKey = draftKeyRef.current;
+    const releaseStoredDraft = commandDraftKey ? holdStoredDraft(commandDraftKey) : null;
     try {
       const result = await onBuiltinCommand(msg);
       if (!result.handled) return false;
-      if (!result.error && canClearBuiltinCommandInput(valueRef.current, attachedImagesRef.current.length, msg)) clearInput();
+      if (!result.error && draftKeyRef.current === commandDraftKey && !attachedFilesRef.current.length
+        && canClearBuiltinCommandInput(valueRef.current, attachedImagesRef.current.length, msg)) clearInput();
       return true;
     } finally {
+      releaseStoredDraft?.();
       builtinCommandPendingRef.current = false;
       setBuiltinCommandPending(false);
     }
@@ -1706,6 +1920,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       if (!ta) return;
       ta.focus();
       ta.setSelectionRange(nextValue.length, nextValue.length);
+      scrollTextareaCaretIntoView(ta);
       ta.style.height = "auto";
       ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
     });
@@ -1791,6 +2006,103 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       : Math.max(0, slashActiveIndex - 1);
   }, [displayedSlashCommands.length, slashActiveIndex]);
 
+  const invalidateArgumentCompletion = useCallback(() => {
+    argumentCompletionRequestRef.current += 1;
+    argumentCompletionAbortRef.current?.abort();
+    argumentCompletionAbortRef.current = null;
+    argumentCompletionRequestSnapshotRef.current = null;
+    argumentCompletionSnapshotRef.current = null;
+    setArgumentCompletions([]);
+    setArgumentCaretRevision((revision) => revision + 1);
+  }, []);
+
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    setArgumentCompletions([]);
+    argumentCompletionSnapshotRef.current = null;
+    argumentCompletionAbortRef.current?.abort();
+    argumentCompletionAbortRef.current = null;
+    argumentCompletionRequestSnapshotRef.current = null;
+    if (!onGetArgumentCompletions || !draftKey || compact || extensionUiOpen || isComposingRef.current || !textarea) return;
+    const snapshot = argumentCompletionSnapshotKey(value, textarea.selectionStart, textarea.selectionEnd, draftKey);
+    if (argumentCompletionIsSuppressed(snapshot, argumentCompletionSuppressedRef.current) || textarea.selectionStart !== textarea.selectionEnd) return;
+    const target = getArgumentCompletionTarget(value, textarea.selectionStart);
+    if (!target || !slashCommands?.some((command) => command.name === target.commandName && command.source === "extension")) return;
+    const requestId = ++argumentCompletionRequestRef.current;
+    const controller = new AbortController();
+    argumentCompletionAbortRef.current = controller;
+    argumentCompletionRequestSnapshotRef.current = snapshot;
+    const timer = window.setTimeout(() => {
+      onGetArgumentCompletions(target.commandName, target.prefix, controller.signal).then((items) => {
+        const current = textareaRef.current;
+        const currentSnapshot = current && argumentCompletionSnapshotKey(current.value, current.selectionStart, current.selectionEnd, draftKeyRef.current);
+        const isCurrentRequest = ownsArgumentCompletionRequest(
+          requestId,
+          argumentCompletionRequestRef.current,
+          controller,
+          argumentCompletionAbortRef.current,
+        );
+        if (isCurrentRequest) {
+          argumentCompletionRequestSnapshotRef.current = null;
+          argumentCompletionAbortRef.current = null;
+        }
+        if (!isCurrentRequest || controller.signal.aborted || isComposingRef.current || currentSnapshot !== snapshot) return;
+        argumentCompletionSnapshotRef.current = snapshot;
+        setArgumentCompletions(items ?? []);
+        setArgumentCompletionIndex(0);
+      }).catch(() => {
+        const isCurrentRequest = ownsArgumentCompletionRequest(
+          requestId,
+          argumentCompletionRequestRef.current,
+          controller,
+          argumentCompletionAbortRef.current,
+        );
+        if (isCurrentRequest) {
+          argumentCompletionRequestSnapshotRef.current = null;
+          argumentCompletionAbortRef.current = null;
+        }
+        if (isCurrentRequest && !controller.signal.aborted) setArgumentCompletions([]);
+      });
+    }, 100);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+      if (argumentCompletionAbortRef.current === controller) {
+        argumentCompletionAbortRef.current = null;
+        argumentCompletionRequestSnapshotRef.current = null;
+      }
+    };
+  }, [value, draftKey, slashCommands, onGetArgumentCompletions, compact, extensionUiOpen, argumentCaretRevision]);
+
+  const applyArgumentCompletion = useCallback((item: { value: string; label: string; description?: string }) => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    const caret = textarea.selectionStart;
+    const snapshot = argumentCompletionSnapshotKey(textarea.value, caret, textarea.selectionEnd, draftKeyRef.current);
+    if (argumentCompletionSnapshotRef.current !== snapshot || caret !== textarea.selectionEnd) return;
+    const target = getArgumentCompletionTarget(textarea.value, caret);
+    if (!target) return;
+    replaceArgumentCompletion(textarea, target, item.value, draftKeyRef.current, (snapshot) => {
+      argumentCompletionSuppressedRef.current = snapshot;
+    });
+    setValue(textarea.value);
+    setArgumentCompletions([]);
+    requestAnimationFrame(() => {
+      textarea.focus();
+      resizeTextarea();
+    });
+  }, [resizeTextarea]);
+
+  const textarea = textareaRef.current;
+  const argumentSnapshot = textarea && argumentCompletionSnapshotKey(value, textarea.selectionStart, textarea.selectionEnd, draftKey);
+  const argumentCompletionVisible = !compact && !extensionUiOpen && !isComposingRef.current && !historyMenuOpen && !slashMenuOpen && !atMenuOpen && !hashMenuOpen
+    && argumentCompletions.length > 0 && argumentCompletionSnapshotIsCurrent(argumentCompletionSnapshotRef.current, argumentSnapshot);
+  useEffect(() => {
+    if (argumentCompletionVisible) {
+      argumentCompletionItemRefs.current[argumentCompletionIndex]?.scrollIntoView({ block: "nearest" });
+    }
+  }, [argumentCompletionVisible, argumentCompletionIndex]);
+
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
       const nativeEvent = e.nativeEvent;
@@ -1813,7 +2125,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         return;
       }
 
-      if (historyMenuOpen && !isComposing) {
+      if (historyMenuOpen && !extensionUiOpen && !isComposing) {
         if (e.key === "ArrowDown") {
           e.preventDefault();
           setHistoryActiveIndex((i) => Math.min(Math.max(0, inputHistory.length - 1), i + 1));
@@ -1836,7 +2148,37 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
 
-      if (slashMenuOpen && slashQuery !== null && !isComposing) {
+      if (!extensionUiOpen && !isComposing) {
+        const snapshot = e.key === "Escape" && (argumentCompletionVisible || argumentCompletionRequestSnapshotRef.current)
+          ? argumentCompletionSnapshotKey(e.currentTarget.value, e.currentTarget.selectionStart, e.currentTarget.selectionEnd, draftKey)
+          : null;
+        if (snapshot !== null && argumentCompletionOwnsEscape({
+          visibleResults: argumentCompletionVisible,
+          pendingRequest: argumentCompletionRequestSnapshotRef.current === snapshot,
+          snapshot,
+          suppressedSnapshot: argumentCompletionSuppressedRef.current,
+        })) {
+          e.preventDefault();
+          e.stopPropagation();
+          argumentCompletionSuppressedRef.current = snapshot;
+          invalidateArgumentCompletion();
+          return;
+        }
+        if (argumentCompletionVisible && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+          e.preventDefault();
+          const delta = e.key === "ArrowDown" ? 1 : -1;
+          setArgumentCompletionIndex((index) => (index + delta + argumentCompletions.length) % argumentCompletions.length);
+          return;
+        }
+        if (argumentCompletionVisible && (e.key === "Tab" || acceptShortcut)) {
+          e.preventDefault();
+          const item = argumentCompletions[argumentCompletionIndex];
+          if (item) applyArgumentCompletion(item);
+          return;
+        }
+      }
+
+      if (slashMenuOpen && slashQuery !== null && !extensionUiOpen && !isComposing) {
         if (e.key === "ArrowDown") {
           e.preventDefault();
           setSlashActiveIndex(getNextSlashIndex("down"));
@@ -1882,7 +2224,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
       // @ file menu — skip while composing so IME candidate navigation
       // (arrows/Enter/Tab) is never intercepted.
-      if (hashMenuOpen && hashQuery !== null && !isComposing) {
+      if (hashMenuOpen && hashQuery !== null && !extensionUiOpen && !isComposing) {
         if (e.key === "ArrowDown") {
           e.preventDefault();
           setHashActiveIndex((i) => Math.min(Math.max(0, hashMatches.length - 1), i + 1));
@@ -1905,7 +2247,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
 
-      if (atMenuOpen && atQuery !== null && !isComposing) {
+      if (atMenuOpen && atQuery !== null && !extensionUiOpen && !isComposing) {
         if (e.key === "ArrowDown") {
           e.preventDefault();
           setAtActiveIndex((i) => cycleListIndex(i, atMatches.length, 1));
@@ -1954,7 +2296,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
     },
-    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, hashMenuOpen, hashQuery, hashMatches, hashActiveIndex, applyHashCompletion, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, value, setHashActiveIndex, setHashMenuOpen]
+    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, hashMenuOpen, hashQuery, hashMatches, hashActiveIndex, applyHashCompletion, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, value, draftKey, extensionUiOpen, argumentCompletionVisible, argumentCompletions, argumentCompletionIndex, applyArgumentCompletion, invalidateArgumentCompletion, setHashActiveIndex, setHashMenuOpen]
   );
 
   const handleInput = useCallback(() => {
@@ -2047,22 +2389,23 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     });
   }, [removeAttachedFile, updateAtQuery, handleInput]);
 
+  const hasSlashArguments = !compact && onGetArgumentCompletions != null
+    && getArgumentCompletionTarget(value, value.length) !== null;
+
   useEffect(() => {
-    if (slashQuery === null) {
-      setSlashMenuOpen(false);
-      setSlashActiveIndex(0);
+    setSlashMenuOpen(slashQuery !== null);
+    setSlashActiveIndex(0);
+    if (slashQuery === null && !hasSlashArguments) {
       slashCommandsRequestedRef.current = false;
       return;
     }
-    setSlashMenuOpen(true);
-    setSlashActiveIndex(0);
     if (!slashCommandsRequestedRef.current && onLoadSlashCommands) {
       slashCommandsRequestedRef.current = true;
       Promise.resolve(onLoadSlashCommands()).catch(() => {
         slashCommandsRequestedRef.current = false;
       });
     }
-  }, [slashQuery, onLoadSlashCommands]);
+  }, [slashQuery, hasSlashArguments, onLoadSlashCommands]);
 
   // Lazy-load skill dormancy (disable-model-invocation) each time the slash
   // palette opens, so toggles made in the skills panel are reflected on the
@@ -2506,7 +2849,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
         {/* Main input */}
         <div style={{ position: "relative", minWidth: 0 }}>
-          {historyMenuOpen && inputHistory.length > 0 && (
+          {!extensionUiOpen && historyMenuOpen && inputHistory.length > 0 && (
             <div
               ref={historyMenuRef}
               className="native-popover app-menu app-suggestion-menu"
@@ -2594,7 +2937,28 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               </div>
             </div>
           )}
-          {slashMenuOpen && slashQuery !== null && (
+          {argumentCompletionVisible && (
+            <div className="app-menu composer-argument-menu" role="listbox" aria-label={t("chat.slashCommands", { label: argumentCompletions.length === 1 ? t("chat.match") : t("chat.matches", { count: argumentCompletions.length }) })}>
+              {argumentCompletions.map((item, index) => (
+                <button
+                  key={index}
+                  ref={(node) => { argumentCompletionItemRefs.current[index] = node; }}
+                  type="button"
+                  role="option"
+                  aria-selected={index === argumentCompletionIndex}
+                  className="app-menu-option"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => applyArgumentCompletion(item)}
+                >
+                  <span className="app-menu-copy">
+                    <span>{item.label}</span>
+                    {item.description && <small>{item.description}</small>}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {!extensionUiOpen && slashMenuOpen && slashQuery !== null && (
             <div
               className="native-popover app-menu app-suggestion-menu"
               ref={slashMenuRef}
@@ -2747,7 +3111,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               </div>
             </div>
           )}
-          {hashMenuOpen && hashQuery !== null && (
+          {!extensionUiOpen && hashMenuOpen && hashQuery !== null && (
             <SessionMentionMenu
               loaded={sessionIndex !== null}
               matches={hashMatches}
@@ -2757,7 +3121,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               onHover={setHashActiveIndex}
             />
           )}
-          {atMenuOpen && atQuery !== null && (() => {
+          {!extensionUiOpen && atMenuOpen && atQuery !== null && (() => {
             const indexLoading = fileIndexLoading && (!fileIndex || fileIndex.cwd !== cwd);
              const matchCountLabel = atMatches.length === 1 ? t("chat.match") : t("chat.matches", { count: atMatches.length });
             // With a truncated index, local results are provisional — the
@@ -2907,12 +3271,15 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             value={value}
             onChange={(e) => {
               valueRef.current = e.target.value;
+              argumentCompletionSuppressedRef.current = null;
+              invalidateArgumentCompletion();
               setValue(e.target.value);
               setHistoryMenuOpen(false);
               updateAtQuery(e.target.value, e.target.selectionStart);
               updateHashQuery(e.target.value, e.target.selectionStart);
             }}
             onSelect={(e) => {
+              setArgumentCaretRevision((revision) => revision + 1);
               const el = e.currentTarget;
               updateAtQuery(el.value, el.selectionStart);
               updateHashQuery(el.value, el.selectionStart);
@@ -2920,9 +3287,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             onKeyDown={handleKeyDown}
             onCompositionStart={() => {
               isComposingRef.current = true;
+              invalidateArgumentCompletion();
             }}
             onCompositionEnd={(e) => {
               isComposingRef.current = false;
+              setArgumentCaretRevision((revision) => revision + 1);
               lastCompositionEndAtRef.current = Date.now();
               const el = e.currentTarget;
               updateAtQuery(el.value, el.selectionStart);

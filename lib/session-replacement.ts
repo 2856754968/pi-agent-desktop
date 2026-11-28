@@ -17,6 +17,17 @@ import { readSessionToolSelection } from "./session-tool-selection";
 import type { AgentSessionLike, NavigateTreeOptions } from "./pi-types";
 import type { SessionEntry } from "./types";
 
+export async function emitBeforeFork(
+  runner: AgentSessionLike["extensionRunner"],
+  entryId: string,
+  position: "before" | "at",
+  stopSignal: AbortSignal,
+): Promise<boolean> {
+  if (!runner.emit || !runner.hasHandlers?.("session_before_fork")) return false;
+  const result = await runner.emit({ type: "session_before_fork", entryId, position });
+  return (result as { cancel?: unknown } | undefined)?.cancel === true || stopSignal.aborted;
+}
+
 /** An extension's `withSession()` callback; it receives the target's ReplacedSessionContext. */
 export type ReplacedSessionCallback = (ctx: unknown) => Promise<void>;
 

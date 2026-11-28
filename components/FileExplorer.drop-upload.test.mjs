@@ -16,7 +16,8 @@ test("files dropped on the tree upload to the folder under the pointer, else the
   // The upload and its conflict retry go to that folder.
   assert.match(source, /await uploadFiles\(directory, files, strategy, setUploadProgress\)/);
   assert.match(source, /performUpload\(pendingConflict\.files, "overwrite", pendingConflict\.directory\)/);
-  // Folders are not uploaded; the chat's notice says so.
-  assert.match(source, /t\("chat\.dropFoldersUnsupported", \{ names: folders\.join\(", "\) \}\)/);
+  // Directory drops are walked and their file paths are preserved.
+  assert.ok(source.includes("collectDroppedItems(items)"));
+  assert.ok(source.includes("await prepareUpload(files, directory)"));
   assert.match(source, /className="file-tree-drop-hint"/);
 });

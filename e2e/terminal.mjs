@@ -147,7 +147,10 @@ try {
       await page.reload();
       await ready();
       await run("printf '\\nREFRESH:%s:%s\\n' \"$PR695_TOKEN\" \"$$\"");
+      // The history drawn after the reload holds the question asked above. Its answer typed at
+      // the prompt would have joined this command, which then never prints its line.
       await waitOutput(`REFRESH:alive:${pid}`);
+      assert.doesNotMatch(await text(), /0;276;0c/, "replayed history must not type terminal answers at the prompt");
       assert.equal(created.size, 1, "refresh must reconnect, not create");
 
       await context.setOffline(true);

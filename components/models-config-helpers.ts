@@ -352,3 +352,47 @@ export function savedProviderNames(config: { providers?: Record<string, { name?:
 export function providerRuntimeName(runtimeName: string | undefined, savedName: string | undefined): string | undefined {
   return savedName !== undefined && runtimeName?.trim() === savedName.trim() ? undefined : runtimeName;
 }
+
+export function toggleModelSelection(selected: ReadonlySet<number>, index: number): Set<number> {
+  const next = new Set(selected);
+  if (next.has(index)) next.delete(index);
+  else next.add(index);
+  return next;
+}
+
+export function extendModelSelection(selected: ReadonlySet<number>, anchor: number, index: number): Set<number> {
+  const next = new Set(selected);
+  const start = Math.min(anchor, index);
+  const end = Math.max(anchor, index);
+  for (let slot = start; slot <= end; slot += 1) next.add(slot);
+  return next;
+}
+
+export function removeModelEntries<T extends ModelsConfigDraft>(
+  config: T,
+  slots: Map<string, (string | null)[]>,
+  providerName: string,
+  indices: readonly number[],
+): T | null {
+  const providers = config.providers ?? {};
+  const provider = providers[providerName];
+  const models = provider?.models;
+  if (!models) return null;
+  const removal = [...new Set(indices)]
+    .filter((index) => Number.isInteger(index) && index >= 0 && index < models.length)
+    .sort((left, right) => right - left);
+  if (removal.length === 0) return null;
+  const nextModels = [...models];
+  const saved = slots.get(providerName);
+  for (const index of removal) {
+    nextModels.splice(index, 1);
+    saved?.splice(index, 1);
+  }
+  return {
+    ...config,
+    providers: {
+      ...providers,
+      [providerName]: { ...provider, models: nextModels.length ? nextModels : undefined },
+    },
+  };
+}

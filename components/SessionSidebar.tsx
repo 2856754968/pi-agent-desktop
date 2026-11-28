@@ -85,6 +85,7 @@ function sessionListUrl(summary: boolean, force: boolean): string {
 interface Props {
   selectedSessionId: string | null;
   onSelectSession: (session: SessionInfo, isRestore?: boolean, entryId?: string, blockIndex?: number) => void;
+  onSelectSideChat?: (session: SessionInfo, entryId?: string, blockIndex?: number) => void;
   onNewSession?: (sessionId: string, cwd: string, workspaceKind?: SessionWorkspaceKind) => void;
   initialSessionId?: string | null;
   skipInitialProjectSelection?: boolean;
@@ -290,7 +291,7 @@ function readIdSetPref(key: Parameters<typeof getPrefJson>[0]): Set<string> {
     : new Set();
 }
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onChatWorkspaceCwdChange, onProjectsChange, onBackgroundTaskDone, onRunningSessionIdsChange, onSessionsChange, headerControls, onOpenTerminal, onOpenScheduled, scheduledOpen = false, onOpenArtifacts, artifactsOpen = false, onOpenTasks, tasksOpen = false }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onChatWorkspaceCwdChange, onProjectsChange, onBackgroundTaskDone, onRunningSessionIdsChange, onSessionsChange, headerControls, onOpenTerminal, onOpenScheduled, scheduledOpen = false, onOpenArtifacts, artifactsOpen = false, onOpenTasks, tasksOpen = false }: Props) {
   const { t } = useI18n();
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
   const [chatWorkspaceCwd, setChatWorkspaceCwd] = useState<string | null>(null);
@@ -2110,7 +2111,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         open={contentSearch}
         query={sessionQuery}
         selectedSessionId={selectedSessionId}
-        onSelectSession={handleSelectSessionFromList}
+        onSelectSession={(session, entryId, blockIndex) => {
+          if (onSelectSideChat && session.relation?.kind === "side" && session.id !== selectedSessionId) {
+            onSelectSideChat(session, entryId, blockIndex);
+          } else {
+            handleSelectSessionFromList(session, entryId, blockIndex);
+          }
+        }}
       >
       <div
         ref={listScrollRef}

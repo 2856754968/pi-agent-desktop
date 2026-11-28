@@ -67,8 +67,6 @@ export type McpOAuthCredentialStore = NonNullable<McpExtensionOptions["credentia
 /** One server's slice of the credential store. */
 export type McpOAuthServerStore = ReturnType<McpOAuthCredentialStore["forServer"]>;
 
-/** pi-mcp's `McpOAuthStateStore`, which sign-in reads and writes. */
-export type McpOAuthStateStore = Pick<McpOAuthServerStore, "load" | "save">;
 
 /** pi-mcp's `StdioTransportOptions`. */
 export interface StdioTransportOptions {

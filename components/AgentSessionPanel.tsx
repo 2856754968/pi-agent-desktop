@@ -22,8 +22,32 @@ interface Props {
   onDeleteSideChat?: (sessionId: string) => Promise<string | null>;
 }
 
-function sessionTitle(session: SessionInfo): string {
+export function sessionTitle(session: SessionInfo): string {
   return session.name || session.firstMessage || session.id.slice(0, 12);
+}
+
+/**
+ * A subagent row's first line: the session's name, which a spawn sets to the task's description
+ * and a resume with a new description renames (#1735), else that first description.
+ */
+export function subagentTitle(session: SessionInfo): string {
+  const relation = session.relation?.kind === "subagent" ? session.relation : null;
+  return session.name || relation?.description || sessionTitle(session);
+}
+
+/** A row's icon: a person for the main agent, a bubble for a side chat, a robot for a subagent. */
+export function AgentKindIcon({ kind, size }: { kind: "main" | "side" | "subagent"; size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {kind === "main" ? (
+        <><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>
+      ) : kind === "side" ? (
+        <path d="M21 12a8 8 0 0 1-8 8H5.5a2 2 0 0 1-1.4-3.4A8 8 0 1 1 21 12z" />
+      ) : (
+        <><rect x="5" y="7" width="14" height="11" rx="2" /><path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" /></>
+      )}
+    </svg>
+  );
 }
 
 function formatRelativeTime(value: string, locale: string): string {
@@ -47,7 +71,7 @@ function statusColor(status: SubagentSessionStatus): string {
   return "var(--text-dim)";
 }
 
-function StatusIcon({ status }: { status: SubagentSessionStatus }) {
+export function StatusIcon({ status }: { status: SubagentSessionStatus }) {
   if (status === "running" || status === "starting") {
     return (
       <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">

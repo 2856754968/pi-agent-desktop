@@ -111,6 +111,25 @@ export async function checkFilePanel(page, filePath) {
   await scriptedFrame.waitForFunction(() => typeof window.previewInstance === "number");
   await runScripts.click();
   await panel.locator("iframe:not([srcdoc])").waitFor();
+
+  if (await showFileList.isVisible()) await showFileList.click();
+  const folder = panel.getByRole("button", { name: "New folder", exact: true });
+  const directory = filePath.replaceAll("\\", "/").split("/").slice(0, -1).join("/");
+  const row = (name) => panel.locator(`div[title="${directory}/${name}"]`);
+  await folder.click();
+  const create = panel.getByRole("textbox", { name: "New folder", exact: true });
+  await create.fill("e2e-new-folder");
+  await create.press("Enter");
+  await row("e2e-new-folder").getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
+  const rename = panel.getByRole("textbox", { name: "Rename", exact: true });
+  await rename.fill("e2e-renamed-folder");
+  await rename.press("Enter");
+  await row("e2e-renamed-folder").getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await panel.getByRole("group", { name: "Delete e2e-renamed-folder?" })
+    .getByRole("button", { name: "Delete", exact: true }).click();
+  await row("e2e-renamed-folder").waitFor({ state: "hidden" });
   await hidePanel.click();
   console.log(`PASS: file panel width and preview state at ${page.viewportSize().width}px`);
 }

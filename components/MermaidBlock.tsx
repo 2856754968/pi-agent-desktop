@@ -445,10 +445,12 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
   const showLineNumbers = lineCount >= CODE_LINE_NUMBER_MIN_LINES;
 
   const copy = () => {
+    // A refused copy is silent: no "Copied", and the rejection is handled
+    // so it never surfaces as an unhandled one (lib/clipboard.ts).
     copyText(code).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
-    });
+    }, () => {});
   };
 
   return (
@@ -484,7 +486,7 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
             backgroundColor: "color-mix(in srgb, var(--bg) 92%, var(--bg-panel))",
           }}
         >
-          <code style={{ fontFamily: "var(--font-mono)" }}>{code}</code>
+          <code style={{ fontFamily: "var(--font-mono)" }}><StreamingCodeChunks code={code} /></code>
         </pre>
       ) : (
         <SyntaxHighlighter
@@ -521,3 +523,189 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
     </div>
   );
 });
+
+export function PreviewToggleButton({ isStreaming, previewVisible, onToggle, title, previewLabel }: {
+  isStreaming?: boolean;
+  previewVisible: boolean;
+  onToggle: () => void;
+  /** What a click shows: the source while the preview is visible, else the preview. */
+  title: string;
+  /** The label that turns the preview on, when "Preview" would not say enough. */
+  previewLabel?: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      disabled={isStreaming}
+      title={isStreaming ? t("i18n.previewAfterStreaming") : title}
+      className={["markdown-code-action", previewVisible ? "is-active" : ""].filter(Boolean).join(" ")}
+    >
+      {previewVisible ? t("i18n.source") : previewLabel ?? t("i18n.preview")}
+    </button>
+  );
+}
+
+export function SvgDownloadButton({ onClick }: { onClick: () => void }) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      className="markdown-code-action"
+      title={`${t("i18n.downloadFile")} (SVG)`}
+      aria-label={`${t("i18n.downloadFile")} (SVG)`}
+      onClick={onClick}
+    >
+      SVG
+    </button>
+  );
+}
+
+export function PreviewFrame({ lang, actions, children }: { lang: string; actions: ReactNode; children: ReactNode }) {
+  return (
+    <div className="markdown-code-block">
+      <div className="markdown-code-header">
+        <span className="markdown-code-lang">{lang}</span>
+        <div className="markdown-code-actions">{actions}</div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+export function DiagramZoomDialog({ title, label, onClose, children }: {
+  title: string;
+  label: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [zoom, setZoom] = useState(1);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    dialog.showModal();
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      if (dialog.open) dialog.close();
+    };
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="mermaid-zoom-dialog"
+      aria-label={label}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <div className="mermaid-zoom-layout">
+        <div className="mermaid-zoom-toolbar">
+          <span className="mermaid-zoom-title">{title}</span>
+          <div className="mermaid-zoom-actions">
+            <div className="mermaid-zoom-stepper">
+              <button
+                type="button"
+                onClick={() => setZoom((value) => Math.max(ZOOM_MIN, value - ZOOM_STEP))}
+                disabled={zoom <= ZOOM_MIN}
+                title={t("i18n.zoomOut")}
+                aria-label={t("i18n.zoomOut")}
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M5 12h14" />
+                </svg>
+              </button>
+              <span className="mermaid-zoom-value">{Math.round(zoom * 100)}%</span>
+              <button
+                type="button"
+                onClick={() => setZoom((value) => Math.min(ZOOM_MAX, value + ZOOM_STEP))}
+                disabled={zoom >= ZOOM_MAX}
+                title={t("i18n.zoomIn")}
+                aria-label={t("i18n.zoomIn")}
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </button>
+            </div>
+            <button
+              type="button"
+              className="mermaid-zoom-icon-button"
+              onClick={() => setZoom(1)}
+              title={t("i18n.fitToWidth")}
+              aria-label={t("i18n.fitToWidth")}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="mermaid-zoom-icon-button"
+              onClick={onClose}
+              title={t("i18n.close")}
+              aria-label={t("i18n.close")}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6 6 18" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div
+          className="mermaid-zoom-viewport"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) onClose();
+          }}
+        >
+          <div className="mermaid-zoom-canvas" style={{ width: `${zoom * 100}%` }}>
+            {children}
+          </div>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+const STREAM_CHUNK_LINES = 64;
+
+const FrozenCodeChunk = memo(function FrozenCodeChunk({ text }: { text: string }) {
+  return <span className="markdown-code-stream-chunk is-frozen">{text}</span>;
+});
+
+function StreamingCodeChunks({ code }: { code: string }) {
+  const pieces: string[] = [];
+  let start = 0;
+  let lines = 0;
+  for (let index = code.indexOf("\n"); index !== -1; index = code.indexOf("\n", index + 1)) {
+    lines += 1;
+    if (lines === STREAM_CHUNK_LINES) {
+      // The newline between pieces is the block break itself: kept in the
+      // text, a copied selection would get a blank line at every piece.
+      pieces.push(code.slice(start, index));
+      start = index + 1;
+      lines = 0;
+    }
+  }
+  const tail = code.slice(start);
+  return (
+    <>
+      {pieces.map((text, index) => <FrozenCodeChunk key={index} text={text} />)}
+      <span className="markdown-code-stream-chunk">{tail}</span>
+    </>
+  );
+}

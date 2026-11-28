@@ -24,6 +24,7 @@ function compileHandler(name) {
   }).outputText);
 }
 
+const applyUsageScript = compileHandler("applyLiveUsage");
 const reconcileScript = compileHandler("reconcileAgentState");
 const sessionCommandScript = compileHandler("handleBuiltinSlashCommand");
 const oldUsage = { tokens: 50_000, contextWindow: 1_000_000, percent: 5 };
@@ -33,11 +34,15 @@ function harness({ response, stats, pending } = {}) {
   const state = { contextUsage: oldUsage, stats: null, finished: 0, panelsOpened: 0 };
   const refs = {
     sessionIdRef: { current: "session-a" },
+    endedSessionRef: { current: null },
     sessionGenerationRef: { current: 1 },
     promptRunIdRef: { current: 1 },
     agentRunningRef: { current: true },
     sdkAgentActiveRef: { current: false },
     rpcPromptPendingRef: { current: false },
+    sessionHookMountedRef: { current: true },
+    contextUsageRequestIdRef: { current: 0 },
+    contextUsageAppliedIdRef: { current: 0 },
   };
   const globals = {
     ...refs,
@@ -45,11 +50,12 @@ function harness({ response, stats, pending } = {}) {
     sendAgentCommand: async () => pending ? await pending : stats,
     encodeURIComponent,
     syncLiveModel() {},
+    setLiveTotalActiveMs() {},
     setContextUsage(value) { state.contextUsage = value; },
     setSessionStatsOverride(value) { state.stats = value; },
     setIsCompacting() {},
     setQueuedMessages() {},
-    normalizeQueuedMessages: (value) => value,
+    mergeQueuedMessages: (value) => value,
     seedStreamingSnapshot() {},
     setSystemPrompt() {},
     setExtensionStatuses() {},
@@ -58,6 +64,7 @@ function harness({ response, stats, pending } = {}) {
     onSessionStatsPanelOpen: () => { state.panelsOpened += 1; },
     addNotice() {},
   };
+  globals.applyLiveUsage = applyUsageScript.runInNewContext(globals);
   return {
     state,
     ...refs,

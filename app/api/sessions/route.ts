@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { jsonResponse } from "@/lib/json-response";
 import {
   attachSessionProjectInfo,
   getSessionListVersion,
@@ -67,12 +66,10 @@ export async function GET(req: Request) {
       completionNotificationSuppressedSessionIds: getCompletionNotificationSuppressedRpcSessionIds(),
       chatWorkspaceCwd,
     };
-    return perf?.attach(jsonResponse(
-      req,
+    return perf?.attach(NextResponse.json(
       payload,
       { headers: { "Cache-Control": "no-store" } },
-    )) ?? jsonResponse(
-      req,
+    )) ?? NextResponse.json(
       payload,
       { headers: { "Cache-Control": "no-store" } },
     );

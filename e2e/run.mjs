@@ -173,6 +173,11 @@ try {
     return response.json();
   }
 
+  async function deleteSession(id) {
+    const response = await fetch(`${base}/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE", signal: AbortSignal.timeout(30_000) });
+    assert.ok(response.ok, `DELETE session ${id} -> ${response.status}`);
+  }
+
   async function post(path, body) {
     const response = await fetch(`${base}${path}`, {
       method: "POST",
@@ -245,7 +250,9 @@ try {
     console.log("PASS: external session-file appends are visible on force/mount reads");
   }
 
-  browser = await chromium.launch();
+  browser = await chromium.launch({
+    channel: process.env.E2E_BROWSER_CHANNEL || (process.platform === "win32" ? "msedge" : undefined),
+  });
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     context = await browser.newContext({ viewport, locale: "en-US" });
     await context.tracing.start({ screenshots: true, snapshots: true });
@@ -511,6 +518,9 @@ try {
       const agentRoute = `**/api/agent/${LONG}`;
       await page.route(agentRoute, (route) => route.fulfill({ json: {} }));
       try {
+        // The cached view restores the paged-in window without a page read; drop
+        // it, as its expiry or eviction would, so the remount pages history again.
+        await page.evaluate((id) => globalThis.__piSessionViewCache?.delete(id), LONG);
         const pendingHistory = page.waitForRequest((request) => request.url().includes(`/api/sessions/${LONG}/context?`) && new URL(request.url()).searchParams.has("before"));
         await page.locator(`[title="${text(0)}"]`).click();
         await pendingHistory;

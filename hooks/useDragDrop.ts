@@ -2,6 +2,9 @@
 
 import { useState, useCallback, useRef } from "react";
 import type { DroppedItem } from "@/lib/file-upload-client";
+import { readSessionDrag, SESSION_DRAG_MIME } from "@/lib/session-drag";
+import { FILE_ENTRY_DRAG_MIME, readFileEntryMention } from "@/lib/file-manage-client";
+import type { SessionReferenceTarget } from "@/lib/session-reference-target";
 
 function hasDraggedFiles(event: React.DragEvent): boolean {
   return Array.from(event.dataTransfer.types).includes("Files");
@@ -14,7 +17,7 @@ export function droppedItems(dataTransfer: DataTransfer): DroppedItem[] {
     if (item.kind !== "file") continue;
     const entry = item.webkitGetAsEntry?.();
     if (entry?.isDirectory) {
-      items.push({ kind: "folder", name: entry.name });
+      items.push({ kind: "folder", name: entry.name, entry: entry as FileSystemDirectoryEntry });
       continue;
     }
     const file = item.getAsFile();

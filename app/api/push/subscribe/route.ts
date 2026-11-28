@@ -1,6 +1,7 @@
 import { tailscaleLoginOf } from "@/lib/remote-access";
 import { readRelayMark } from "@/lib/relay/mark";
 import { addSubscription, type PushSubscriptionRecord } from "@/lib/web-push";
+import { getLocalePlugin } from "@/lib/i18n/registry";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +33,7 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ error: "Invalid push subscription" }, { status: 400 });
   }
 
-  const locale = body.locale === "zh-CN" || body.locale === "zh-TW" ? body.locale : "en";
+  const locale = typeof body.locale === "string" ? getLocalePlugin(body.locale)?.id ?? "en" : "en";
   // A phone subscribing through Tailscale is tied to its login, so removing the login
   // (or turning remote access off) also stops its notifications.
   const login = tailscaleLoginOf(req);

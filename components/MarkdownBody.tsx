@@ -7,7 +7,7 @@ import { StreamingMarkdown } from "./StreamingMarkdown";
 import { useFileContextMenu } from "@/hooks/useFileContextMenu";
 import { useI18n } from "@/hooks/useI18n";
 import { fenceFilePaths, inlineCodeFilePath } from "@/lib/file-context-menu";
-import { parseFileLine, parsePdfPageFragment, resolveLocalFileHref, shouldOpenLocalFileInApp } from "@/lib/file-links";
+import { type FileLineLocation, parseFileLineLocation, parsePdfPageFragment, resolveLocalFileHref, shouldOpenLocalFileInApp } from "@/lib/file-links";
 import { encodeFilePathForApi } from "@/lib/file-paths";
 import { isExternalMarkdownHref, markdownAppUrlTransform, markdownDocumentRehypePlugins, markdownRehypePlugins, markdownRemarkPlugins, markdownTextLayoutRemarkPlugins, markdownUrlTransform, markdownUserRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
 import { isAudioPath, isVideoPath } from "@/lib/file-types";
@@ -33,7 +33,7 @@ interface MarkdownBodyProps {
   className?: string;
   isStreaming?: boolean;
   cwd?: string;
-  onOpenFile?: (filePath: string, page?: number, line?: number) => void;
+  onOpenFile?: (filePath: string, page?: number, line?: FileLineLocation) => void;
   /** Render every line ending as a line break, for text the user typed. */
   keepLineBreaks?: boolean;
   /** An extension's custom message: keepLineBreaks, plus each paragraph line's indent, as in pi's TUI. */
@@ -88,6 +88,8 @@ function MathDisplay({ source, children }: { source: string; children: ReactNode
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const copy = () => {
+    // A refused copy is silent: no "Copied", and the rejection is handled
+    // so it never surfaces as an unhandled one (lib/clipboard.ts).
     copyText(source).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
@@ -110,7 +112,7 @@ function MarkdownInlineCode({
   ...props
 }: ComponentProps<"code"> & ExtraProps & {
   cwd: string | undefined;
-  onOpenFile: ((filePath: string, page?: number, line?: number) => void) | undefined;
+  onOpenFile: ((filePath: string, page?: number, line?: FileLineLocation) => void) | undefined;
 }) {
   delete props.node;
   const showFileMenu = useFileContextMenu(onOpenFile);
@@ -177,8 +179,8 @@ function MarkdownLocalFileLink({
 }: ComponentProps<"a"> & ExtraProps & {
   filePath: string;
   page: number | undefined;
-  line: number | undefined;
-  onOpenFile: (filePath: string, page?: number, line?: number) => void;
+  line: FileLineLocation | undefined;
+  onOpenFile: (filePath: string, page?: number, line?: FileLineLocation) => void;
 }) {
   delete props.node;
   const showFileMenu = useFileContextMenu(onOpenFile);
@@ -205,7 +207,7 @@ function MarkdownLocalFileLink({
 function buildComponents(
   isStreaming: boolean | undefined,
   cwd: string | undefined,
-  onOpenFile: ((filePath: string, page?: number, line?: number) => void) | undefined,
+  onOpenFile: ((filePath: string, page?: number, line?: FileLineLocation) => void) | undefined,
   fenceFiles: Map<number, string>,
   onNavigateLink?: (href: string) => void,
   assistantText?: boolean,
@@ -302,7 +304,7 @@ function buildComponents(
           {...props}
           filePath={filePath}
           page={parsePdfPageFragment(href) ?? undefined}
-          line={parseFileLine(href)}
+          line={parseFileLineLocation(href)}
           onOpenFile={openFile}
         >
           {children}

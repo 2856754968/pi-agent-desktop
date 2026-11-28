@@ -30,7 +30,7 @@ try {
     await page.goto(`http://127.0.0.1:${server.address().port}`);
     await page.evaluate((theme) => document.documentElement.dataset.theme = theme, theme);
     await page.waitForSelector(".markdown-body", { timeout: 5000 }).catch(async (error) => { console.log(errors, await page.locator("body").innerText()); throw error; });
-    for (const [name, line] of [["Windows", 42], ["Later", 150], ["Windows", 42], ["Markdown", 42]]) {
+    for (const [name, line] of [["Windows", 42], ["Later", 150], ["Range", 132], ["Windows", 42], ["Markdown", 42]]) {
       await page.getByRole("link", { name, exact: true }).click();
       const target = page.locator(`.file-source-line[data-line-number="${line}"]`);
       await target.waitFor();

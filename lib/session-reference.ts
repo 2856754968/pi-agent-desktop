@@ -2,6 +2,7 @@ import type { AgentMessage, SessionInfo } from "./types";
 
 // The visible token contains the session name, not its id. Quoted names keep
 // spaces intact, e.g. #"Design review".
+export const SESSION_REFERENCE_TAG = "session-reference";
 export const SESSION_REFERENCE_PATTERN = /#(?:"([^"\n]*)"|([^\s]+))/g;
 export const MAX_SESSION_REFERENCE_CHARS = 120_000;
 

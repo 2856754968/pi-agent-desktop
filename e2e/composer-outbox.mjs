@@ -26,6 +26,7 @@ function makeSession() {
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }, dispose() {},
     emit(event) { listeners.forEach(fn => fn(event)); },
     finish() { inner.emit({ type: 'agent_end' }); active = false; inner.emit({ type: 'agent_settled' }); complete?.(); complete = undefined; },
+    clearQueue() { return { steering: [], followUp: [] }; },
     async abort() { inner.finish(); },
     async prompt(message, options) {
       sent.push({ message, behavior: options.streamingBehavior, images: options.images });

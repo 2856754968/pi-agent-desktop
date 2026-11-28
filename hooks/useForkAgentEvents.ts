@@ -46,9 +46,6 @@ export function useForkAgentEvents({
         });
         break;
       case "summarization_retry_attempt_start":
-        // The scheduled counter already shows; the attempt itself is covered
-        // by the compact indicator staying in its post-start visual state.
-        break;
       case "summarization_retry_finished":
         setSummarizationRetry(null);
         break;

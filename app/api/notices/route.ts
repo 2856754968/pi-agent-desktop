@@ -2,21 +2,25 @@ import { existsSync } from "node:fs";
 import { NextResponse } from "next/server";
 import { getGlobalSettingsPath, readGlobalSettings, updateGlobalSettings } from "@/lib/global-settings-file";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
+import { errorMessage } from "@/lib/errors";
+import { isRecord } from "@/lib/is-record";
 import { DEFAULT_NOTICE_SETTINGS, isNoticeSettingKey, type NoticeSettings } from "@/lib/transcript-notices";
 import { migrateNoticeSettings, noticeSettingsOf } from "@/lib/transcript-notices-server";
 
 export const dynamic = "force-dynamic";
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+// Settings › General's switches for pi's own `notices.*` (#1265, pi 1.6.1), in
+// the global settings.json under the lock pi's SettingsManager takes. A save
+// writes one key, as pi's `setNotice()` does, after pi's migration of the
+// legacy `showCacheMissNotices`. A project's .pi/settings.json still
+// overrides each key, as in pi.
 
 async function readNotices(): Promise<NoticeSettings> {
   return readGlobalSettings(getGlobalSettingsPath(), (settings) => ({ ...DEFAULT_NOTICE_SETTINGS, ...noticeSettingsOf(settings) }));
 }
 
 function errorResponse(error: unknown) {
-  return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+  return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
 }
 
 export async function GET() {
@@ -48,14 +52,13 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: "shown must be a boolean" }, { status: 400 });
   }
   try {
-    const settingsPath = getGlobalSettingsPath();
-    if (!shown && !existsSync(settingsPath)) return NextResponse.json({ notices: DEFAULT_NOTICE_SETTINGS });
-    const notices = await updateGlobalSettings(settingsPath, (settings) => {
+    // Off with no settings file is already pi's default: nothing to create.
+    if (!shown && !existsSync(getGlobalSettingsPath())) return NextResponse.json({ notices: { ...DEFAULT_NOTICE_SETTINGS } });
+    await updateGlobalSettings(getGlobalSettingsPath(), (settings) => {
       migrateNoticeSettings(settings);
       settings.notices = { ...(isRecord(settings.notices) ? settings.notices : {}), [key]: shown };
-      return { ...DEFAULT_NOTICE_SETTINGS, ...noticeSettingsOf(settings) };
     });
-    return NextResponse.json({ notices });
+    return NextResponse.json({ notices: await readNotices() });
   } catch (error) {
     return errorResponse(error);
   }

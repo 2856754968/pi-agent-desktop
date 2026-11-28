@@ -27,7 +27,7 @@ const FileViewer = dynamic(() => import("./FileViewer").then((m) => m.FileViewer
 const FileExplorer = dynamic(() => import("./FileExplorer").then((m) => m.FileExplorer), { ssr: false });
 const TasksView = dynamic(() => import("./tasks/TasksView").then((m) => m.TasksView), { ssr: false });
 const ScheduledView = dynamic(() => import("./scheduled/ScheduledView").then((m) => m.ScheduledView), { ssr: false });
-import { openFileTab, saveFileViewerState } from "./file-tab-state";
+import { dropDeletedFileTabs, movedFilePath, openFileTab, retargetFileTabId, retargetFileTabs, saveFileViewerState } from "./file-tab-state";
 import { SettingsPanel } from "./SettingsPanel";
 import { keepDocumentTitle } from "@/lib/document-title";
 import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDialog";
@@ -49,7 +49,7 @@ import { canUseNativeMenu, menuPointBelow, showNativeMenu } from "@/lib/desktop-
 import { useNativeContextMenu } from "@/hooks/useNativeContextMenu";
 import { DomContextMenuHost } from "./DomContextMenuHost";
 import { getFileName } from "@/lib/file-paths";
-import { isPathInside } from "@/lib/file-links";
+import { isPathInside, type FileLineLocation } from "@/lib/file-links";
 import { buildAtMentionText, buildFileAtMentionsText, buildFileLineMentionText } from "@/lib/file-fuzzy";
 import { PRODUCT_NAME } from "@/lib/branding";
 import { isImeComposing } from "@/lib/ime";
@@ -1706,7 +1706,7 @@ export function AppShell() {
   const handleOpenFile = useCallback((
     filePath: string,
     fileName: string,
-    options?: { sourceSessionId?: string | null; modeHint?: "diff"; page?: number; line?: number },
+    options?: { sourceSessionId?: string | null; modeHint?: "diff"; page?: number; line?: FileLineLocation },
   ) => {
     if (isChatWorkspaceActive && !(chatFolderCwd && isPathInside(filePath, chatFolderCwd))) return;
     const sourceSessionId = options?.sourceSessionId;
@@ -1718,7 +1718,8 @@ export function AppShell() {
       filePath,
       modeHint,
       page,
-      line: options?.line,
+      line: typeof options?.line === "number" ? options.line : undefined,
+      lines: typeof options?.line === "object" ? options.line : undefined,
       sourceSessionId,
       tabId,
     }));
@@ -1738,7 +1739,7 @@ export function AppShell() {
     });
   }, []);
 
-  const handleOpenLinkedFile = useCallback((filePath: string, page?: number, line?: number) => {
+  const handleOpenLinkedFile = useCallback((filePath: string, page?: number, line?: FileLineLocation) => {
     handleOpenFile(filePath, getFileName(filePath), { sourceSessionId: selectedSession?.id ?? null, page, line });
   }, [handleOpenFile, selectedSession?.id]);
 
@@ -1818,6 +1819,29 @@ export function AppShell() {
     });
   }, [fileTabs, terminalTabs, artifactTabs, visibleSideTabs]);
 
+  const handleFileEntryMoved = useCallback((from: string, to: string) => {
+    setFileTabs((tabs) => retargetFileTabs(tabs, from, to));
+    setActiveFileTabId((id) => id ? retargetFileTabId(id, from, to) : null);
+  }, []);
+
+  const handleFileEntryDeleted = useCallback((path: string) => {
+    setFileTabs((tabs) => dropDeletedFileTabs(tabs, path));
+    setActiveFileTabId((id) => {
+      if (!id?.startsWith("file:") || movedFilePath(id.slice("file:".length), path, path) === null) return id;
+      const sideTab = visibleSideTabs.at(-1);
+      return dropDeletedFileTabs(panelTabsRef.current.fileTabs, path).at(-1)?.id
+        ?? panelTabsRef.current.terminalTabs.at(-1)?.id
+        ?? artifactTabs.at(-1)?.id
+        ?? (sideTab ? `agent:${sideTab.sessionId}` : null);
+    });
+  }, [artifactTabs, visibleSideTabs]);
+
+  const handleSessionEnded = useCallback((sessionId: string) => {
+    if (selectedSession?.id === sessionId) setSessionKey((key) => key + 1);
+    handleSessionDeleted(sessionId);
+    handleCloseFileTab(`agent:${sessionId}`);
+  }, [selectedSession?.id, handleSessionDeleted, handleCloseFileTab]);
+
   // --- C1: side chats in right-panel tabs ---
   // Restored once from this browser tab, then written back on every change.
   useEffect(() => {
@@ -1867,6 +1891,16 @@ export function AppShell() {
     setRightPanelOpen(true);
     if (isMobile) setSidebarOpen(false);
   }, [isMobile]);
+
+  const handleSelectSideChat = useCallback((session: SessionInfo, entryId?: string, blockIndex?: number) => {
+    const parentId = session.relation?.kind === "side" ? session.relation.parentSessionId : null;
+    const parent = sessionCatalog.find((item) => item.id === parentId);
+    if (!parent) return;
+    setSessionCatalog((items) => items.some((item) => item.id === session.id) ? items : [...items, session]);
+    if (familyRootId !== parent.id) handleSelectSession(parent);
+    setSearchTarget(entryId ? { sessionId: session.id, entryId, blockIndex } : null);
+    openSideTab(session.id, parent.id);
+  }, [familyRootId, handleSelectSession, openSideTab, sessionCatalog]);
 
   // `/side`, the composer's Side chat button, "Ask in side chat" and the Agents panel.
   const handleSideSession = useCallback((session: SessionInfo, prompt: string | null) => {
@@ -2106,6 +2140,7 @@ export function AppShell() {
       <SessionSidebar
         selectedSessionId={selectedSession?.id ?? null}
         onSelectSession={handleSelectSession}
+        onSelectSideChat={handleSelectSideChat}
         onNewSession={handleNewSession}
         initialSessionId={initialSessionId}
         skipInitialProjectSelection={initialNavigation.requestedCwd !== null}
@@ -3035,6 +3070,7 @@ export function AppShell() {
               newSessionCwd={effectiveNewSessionCwd}
               newSessionDraftKey={newSessionDraftKey}
               onAgentEnd={handleAgentEnd}
+              onSessionEnded={handleSessionEnded}
               onAttentionNeeded={handleAttentionNeeded}
               onSessionCreated={handleSessionCreated}
               onSessionForked={handleSessionForked}
@@ -3371,10 +3407,13 @@ export function AppShell() {
             <div className="session-chat-panel" key={activeSideTab.sessionId}>
               <SessionChatPanel
                 sessionId={activeSideTab.sessionId}
+                searchTarget={searchTarget?.sessionId === activeSideTab.sessionId ? searchTarget : null}
+                onSearchTargetHandled={handleSearchTargetHandled}
                 running={runningSessionIds.has(activeSideTab.sessionId)}
                 runningSubagentCount={runningSubagentsByParent.get(activeSideTab.sessionId)}
                 modelsRefreshKey={modelsRefreshKey}
                 onAgentEnd={() => setRefreshKey((key) => key + 1)}
+                onSessionEnded={handleSessionEnded}
                 onOpenFile={handleOpenLinkedFile}
                 onOpenSession={handleOpenSession}
                 onSessionForked={handleSessionForked}
@@ -3408,7 +3447,7 @@ export function AppShell() {
               gitRefreshKey={explorerRefreshKey}
               initialDisplayMode={activeFileTab.initialDisplayMode}
               initialPage={activeFileTab.page}
-              initialLine={activeFileTab.line}
+              initialLine={activeFileTab.lines ?? activeFileTab.line}
               initialState={activeFileTab.viewerState}
               watchEnabled={rightPanelOpen}
               onStateChange={(viewerState) => handleFileViewerStateChange(
@@ -3499,6 +3538,18 @@ export function AppShell() {
                 )}
                 <button
                   type="button"
+                  className="file-workbench-icon-button"
+                  onClick={() => fileExplorerRef.current?.createFolder()}
+                  title={translate("files.newFolder")}
+                  aria-label={translate("files.newFolder")}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+                    <path d="M9 13h6m-3-3v6" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
                   onClick={() => fileExplorerRef.current?.openUploadPicker()}
                   disabled={explorerUploadBusy}
                   title={translate("sidebar.uploadFilesTitle")}
@@ -3526,6 +3577,8 @@ export function AppShell() {
                   refreshKey={explorerRefreshKey}
                   onAtMention={isChatWorkspaceActive ? undefined : handleAtMention}
                   onAtMentions={isChatWorkspaceActive ? undefined : handleAtMentions}
+                  onEntryMoved={handleFileEntryMoved}
+                  onEntryDeleted={handleFileEntryDeleted}
                   onUploadBusyChange={setExplorerUploadBusy}
                   changesCollapsed={changesCollapsed}
                   onChangesCountChange={setChangesCount}

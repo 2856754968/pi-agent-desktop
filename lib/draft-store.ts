@@ -29,6 +29,7 @@ export interface ChatDraft {
 }
 
 const drafts = new Map<string, ChatDraft>();
+const storedDraftHolds = new Map<string, number>();
 const MAX_PERSISTED_IMAGE_BYTES = 400_000; // approx decoded size via base64 length
 const MAX_PERSISTED_DRAFTS = 40;
 
@@ -81,6 +82,7 @@ function schedulePersist(): void {
   persistTimer = setTimeout(() => {
     persistTimer = null;
     const entries = [...drafts.entries()]
+      .filter(([key]) => !storedDraftHolds.has(key))
       .slice(-MAX_PERSISTED_DRAFTS)
       .map(([key, draft]) => [
         key,
@@ -91,6 +93,36 @@ function schedulePersist(): void {
       ] as const);
     setPrefJson(APP_PREF_KEYS.chatDrafts, Object.fromEntries(entries));
   }, 250);
+}
+
+/** Keep the running command's draft in memory and remove its reload copy. */
+export function holdStoredDraft(key: string): () => void {
+  hydrateFromStorage();
+  storedDraftHolds.set(key, (storedDraftHolds.get(key) ?? 0) + 1);
+  const stored = getPrefJson<Record<string, ChatDraft>>(APP_PREF_KEYS.chatDrafts);
+  if (stored && Object.hasOwn(stored, key)) {
+    delete stored[key];
+    setPrefJson(APP_PREF_KEYS.chatDrafts, stored);
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const remaining = (storedDraftHolds.get(key) ?? 1) - 1;
+    if (remaining > 0) storedDraftHolds.set(key, remaining);
+    else {
+      storedDraftHolds.delete(key);
+      schedulePersist();
+    }
+  };
+}
+
+export function clearStoredDrafts(): void {
+  hydrateFromStorage();
+  drafts.clear();
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = null;
+  setPrefJson(APP_PREF_KEYS.chatDrafts, {});
 }
 
 export function getDraft(key: string): ChatDraft | null {
