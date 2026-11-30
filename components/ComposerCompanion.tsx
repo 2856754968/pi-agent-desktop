@@ -5,6 +5,9 @@ import { useHomeExperience } from "@/hooks/useHomeExperience";
 import { COMPANION_FRAME_MS, COMPANION_GUTTER, COMPANION_SHEETS, type CompanionAnimation } from "@/lib/companion-sheets";
 
 export type CompanionState = "idle" | "thinking" | "working" | "attention" | "error" | "typing" | "compacting";
+const COMPANION_WIDTH = 104;
+const MUSICIAN_SPACING = 64;
+const MAX_VISIBLE_MUSICIANS = 3;
 const IDLE_EXTRAS = ["idle-look", "idle-wave", "idle-laptop"] as const;
 const nextExtraDelay = () => 20000 + Math.random() * 20000;
 
@@ -22,7 +25,6 @@ export function ComposerCompanion({ state: sessionState, costUsd = 0, runningSub
   const costId = useId();
   const { mascot } = useHomeExperience();
   const previous = useRef(state);
-  const strip = useRef<HTMLSpanElement>(null);
   const seat = useRef<HTMLDivElement>(null);
   const dragged = useRef(false);
   const drag = useRef<{ id: number; start: number; y: number; offset: number; moved: boolean } | null>(null);
@@ -103,40 +105,19 @@ export function ComposerCompanion({ state: sessionState, costUsd = 0, runningSub
   const displayState = celebrating && state === "idle" ? "done" : state;
   const animation: CompanionAnimation = extra ?? (celebrating && state === "idle" ? "happy"
     : state === "working" ? "building" : state === "attention" ? "notification" : state);
-  const [frames, x, y, width, height, still] = COMPANION_SHEETS[animation];
-  const cellWidth = width + COMPANION_GUTTER * 2;
-  const cellHeight = height + COMPANION_GUTTER * 2;
-  useEffect(() => {
-    if (!mascot || !strip.current) return;
-    const element = strip.current;
-    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const transform = (frame: number) => `translate(${-(frame % 8 * cellWidth + COMPANION_GUTTER) * 2}px, ${-(Math.floor(frame / 8) * cellHeight + COMPANION_GUTTER) * 2}px)`;
-    const once = extra !== null && extra !== "sleeping" && extra !== "drag";
-    const keyframes = Array.from({ length: frames }, (_, frame) => ({ offset: frame / frames, transform: transform(frame), easing: "steps(1)" }));
-    keyframes.push({ offset: 1, transform: transform(once ? frames - 1 : 0), easing: "steps(1)" });
-    const playing = element.animate(keyframes, { duration: frames * COMPANION_FRAME_MS, iterations: once ? 1 : Infinity, fill: "forwards" });
-    const sync = () => {
-      if (motion.matches) { playing.cancel(); element.style.transform = transform(still); }
-      else {
-        element.style.transform = "";
-        if (document.hidden) playing.pause();
-        else if (playing.playState !== "finished") playing.play();
-      }
-    };
-    sync();
-    document.addEventListener("visibilitychange", sync);
-    motion.addEventListener("change", sync);
-    return () => { playing.cancel(); document.removeEventListener("visibilitychange", sync); motion.removeEventListener("change", sync); };
-  }, [animation, extra, reaction, mascot, frames, cellWidth, cellHeight, still]);
+  const [, , y] = COMPANION_SHEETS[animation];
+  const once = extra !== null && extra !== "sleeping" && extra !== "drag";
+  const musicianCount = state === "conducting" ? Math.min(runningSubagentCount, MAX_VISIBLE_MUSICIANS) : 0;
+  const artWidth = Math.max(COMPANION_WIDTH, COMPANION_WIDTH - COMPANION_SHEETS.music[1] * 2 + musicianCount * MUSICIAN_SPACING);
   useEffect(() => {
     if (!mascot || !seat.current) return;
     const observer = new ResizeObserver(() => {
-      const min = Math.min(0, -(seat.current?.clientWidth ?? 320) + 104);
+      const min = Math.min(0, artWidth - (seat.current?.clientWidth ?? 320));
       setOffset((value) => Math.max(min, Math.min(0, value)));
     });
     observer.observe(seat.current);
     return () => observer.disconnect();
-  }, [mascot]);
+  }, [mascot, artWidth]);
   if (!mascot) return null;
   const labelKey = ["typing", "compacting", "music", "conducting"].includes(displayState) ? "working" : displayState;
   const cost = Number.isFinite(costUsd) && costUsd > 0 ? `$${costUsd.toFixed(4)}` : null;
@@ -165,7 +146,7 @@ export function ComposerCompanion({ state: sessionState, costUsd = 0, runningSub
         }
         if (!drag.current.moved) return;
         const seatWidth = seat.current?.clientWidth ?? 320;
-        setOffset(Math.max(Math.min(0, -seatWidth + 104), Math.min(0, drag.current.offset + delta)));
+        setOffset(Math.max(Math.min(0, artWidth - seatWidth), Math.min(0, drag.current.offset + delta)));
       }}
       onPointerUp={(event) => release(event.pointerId, false)}
       onPointerCancel={(event) => release(event.pointerId, true)}
@@ -180,15 +161,57 @@ export function ComposerCompanion({ state: sessionState, costUsd = 0, runningSub
         if (clicks.current.length >= 4) { clicks.current = []; react("tickle"); }
         else react(event.detail === 0 || event.clientX - box.left < box.width / 2 ? "poke-left" : "poke-right");
       }} />
-    <span className="companion-art" style={{ "--companion-offset": `${offset}px` } as CSSProperties}>
-    {cost && <span className="companion-cost" id={costId} role="tooltip" style={{ top: y * 2 }}>{cost}</span>}
-    <span className="companion-sprite-window" aria-hidden="true" style={{ left: x * 2, top: y * 2, width: width * 2, height: height * 2 } as CSSProperties}>
-      <span ref={strip} className="companion-sprite" style={{
-        width: cellWidth * 16, height: Math.ceil(frames / 8) * cellHeight * 2,
-        backgroundImage: `url(/claude-companion/${animation}.png)`,
-        "--sprite-ink": `url(/claude-companion/${animation}-ink.png)`,
-      } as CSSProperties} />
-    </span>
+    <span className="companion-art" style={{ width: artWidth, "--companion-offset": `${offset}px` } as CSSProperties}>
+      {musicianCount > 0 && <span className="companion-musicians" aria-hidden="true">
+        {Array.from({ length: musicianCount }, (_, index) => (
+          <CompanionSprite key={index} animation="music" shift={(index + 1) * MUSICIAN_SPACING} phase={index * 5} />
+        ))}
+      </span>}
+      <CompanionSprite animation={animation} once={once} reaction={reaction} />
+      {cost && <span className="companion-cost" id={costId} role="tooltip" style={{ top: y * 2 }}>{cost}</span>}
     </span>
   </div>;
+}
+
+function CompanionSprite({ animation, once = false, reaction = 0, shift = 0, phase = 0 }: {
+  animation: CompanionAnimation;
+  once?: boolean;
+  reaction?: number;
+  shift?: number;
+  phase?: number;
+}) {
+  const strip = useRef<HTMLSpanElement>(null);
+  const [frames, x, y, width, height, still] = COMPANION_SHEETS[animation];
+  const cellWidth = width + COMPANION_GUTTER * 2;
+  const cellHeight = height + COMPANION_GUTTER * 2;
+  useEffect(() => {
+    if (!strip.current) return;
+    const element = strip.current;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const transform = (frame: number) => `translate(${-(frame % 8 * cellWidth + COMPANION_GUTTER) * 2}px, ${-(Math.floor(frame / 8) * cellHeight + COMPANION_GUTTER) * 2}px)`;
+    const keyframes = Array.from({ length: frames }, (_, frame) => ({ offset: frame / frames, transform: transform(frame), easing: "steps(1)" }));
+    keyframes.push({ offset: 1, transform: transform(once ? frames - 1 : 0), easing: "steps(1)" });
+    const playing = element.animate(keyframes, { duration: frames * COMPANION_FRAME_MS, iterations: once ? 1 : Infinity, fill: "forwards", delay: -phase * COMPANION_FRAME_MS });
+    const sync = () => {
+      if (motion.matches) { playing.cancel(); element.style.transform = transform(still); }
+      else {
+        element.style.transform = "";
+        if (document.hidden) playing.pause();
+        else if (playing.playState !== "finished") playing.play();
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    motion.addEventListener("change", sync);
+    return () => { playing.cancel(); document.removeEventListener("visibilitychange", sync); motion.removeEventListener("change", sync); };
+  }, [animation, once, reaction, phase, frames, cellWidth, cellHeight, still]);
+  return <span className="companion-sprite-window" aria-hidden="true" style={{
+    right: COMPANION_WIDTH - (x + width) * 2 + shift, top: y * 2, width: width * 2, height: height * 2,
+  }}>
+    <span ref={strip} className="companion-sprite" style={{
+      width: cellWidth * 16, height: Math.ceil(frames / 8) * cellHeight * 2,
+      backgroundImage: `url(/claude-companion/${animation}.png)`,
+      "--sprite-ink": `url(/claude-companion/${animation}-ink.png)`,
+    } as CSSProperties} />
+  </span>;
 }

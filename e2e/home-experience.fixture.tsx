@@ -15,7 +15,7 @@ function Fixture() {
     <div className="home-fixture-stage chat-window" data-home-dashboard="true"><HomeRipple /><HomeUsageDashboard /></div>
     <div className="home-fixture-composer"><ComposerCompanion state={state} costUsd={costUsd} runningSubagentCount={runningSubagentCount} /><textarea aria-label="Composer" /></div>
     <button onClick={() => setCostUsd(0.01234)}>Record session cost</button>
-    <div>{[0, 1, 2].map((count) => (
+    <div>{[0, 1, 2, 4].map((count) => (
       <button key={count} onClick={() => setRunningSubagentCount(count)}>Running subagents: {count}</button>
     ))}</div>
     <div>{(["idle", "thinking", "working", "attention", "error", "typing", "compacting"] as const).map((value) =>

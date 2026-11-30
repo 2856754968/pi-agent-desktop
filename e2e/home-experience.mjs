@@ -3,18 +3,23 @@ import { build } from "esbuild";
 import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
+import { imageConfigDefault } from "next/dist/shared/lib/image-config.js";
 
 const out = "test-results/home-experience";
 await mkdir(out, { recursive: true });
 await build({ entryPoints: ["e2e/home-experience.fixture.tsx"], bundle: true, platform: "browser", format: "iife",
-  outfile: out + "/fixture.js", define: { "process.env.NODE_ENV": '"production"' }, jsx: "automatic", logLevel: "warning" });
+  outfile: out + "/fixture.js", define: {
+    "process.env.NODE_ENV": '"production"',
+    "process.env.__NEXT_IMAGE_OPTS": JSON.stringify({ ...imageConfigDefault, unoptimized: true }),
+  }, jsx: "automatic", logLevel: "warning" });
 const js = await readFile(out + "/fixture.js");
 const css = (await Promise.all(["app/globals.css", "app/settings.css", "app/native-theme.css"].map((p) => readFile(p, "utf8"))))
   .map((text) => text.replace(/^@import[^;]*;/gm, "")).join("\n") +
   "\n*{box-sizing:border-box}body{margin:0}main{padding:16px;max-width:900px;margin:auto}.home-fixture-stage{position:relative;display:flex;height:470px;overflow:hidden}.home-fixture-composer{position:relative;margin:40px auto 0;max-width:820px}textarea{width:100%;height:70px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:16px}";
 const server = createServer(async (req, res) => {
   const pixelFont = req.url === "/claude-companion/ClaudeStylePixel.woff2";
-  if (pixelFont || /^\/claude-companion\/[a-z-]+\.png$/.test(req.url ?? "")) {
+  const companionImage = /^\/claude-companion\/[a-z-]+\.png$/.test(req.url ?? "");
+  if (pixelFont || companionImage || req.url === "/icons/home-pi.png") {
     try { res.setHeader("Content-Type", pixelFont ? "font/woff2" : "image/png"); res.end(await readFile("public" + req.url)); }
     catch { res.statusCode = 404; res.end(); }
     return;
@@ -119,17 +124,37 @@ try {
     await waitForAnimation("music");
     assert.match(await page.locator(".companion-sprite").evaluate((el) => getComputedStyle(el).backgroundImage), /music\.png/);
     await page.locator(".companion-art").screenshot({ path: `${out}/${theme}-crab-music.png` });
+    const musicians = page.locator(".companion-musicians .companion-sprite-window");
+    assert.equal(await musicians.count(), 0);
     await selectSubagents(2);
     await waitForAnimation("conducting");
+    assert.equal(await musicians.count(), 2);
+    for (const musician of await musicians.all()) {
+      assert.match(await musician.locator(".companion-sprite").evaluate((el) => getComputedStyle(el).backgroundImage), /music\.png/);
+    }
     await page.locator(".companion-art").screenshot({ path: `${out}/${theme}-crab-conducting.png` });
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 320, height: viewport.height });
+    await selectSubagents(4);
+    assert.equal(await musicians.count(), 3);
+    for (const musician of await musicians.all()) {
+      const box = await musician.boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= 320, "the musicians fit in the narrow viewport");
+    }
+    await page.setViewportSize(viewport);
+    await selectSubagents(2);
     await page.getByRole("button", { name: "attention", exact: true }).click();
     await waitForAnimation("notification");
+    assert.equal(await musicians.count(), 0);
     await page.getByRole("button", { name: "compacting", exact: true }).click();
     await waitForAnimation("compacting");
+    assert.equal(await musicians.count(), 0);
     await page.getByRole("button", { name: "working", exact: true }).click();
     await waitForAnimation("conducting");
+    assert.equal(await musicians.count(), 2);
     await selectSubagents(1);
     await waitForAnimation("music");
+    assert.equal(await musicians.count(), 0);
     await selectSubagents(0);
     await waitForAnimation("building");
     await page.getByRole("button", { name: "idle", exact: true }).click();

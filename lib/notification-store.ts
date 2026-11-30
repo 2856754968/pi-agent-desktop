@@ -93,11 +93,13 @@ function autoExpires(notice: AppNotice): boolean {
 function scheduleExpiry(): void {
   clearExpiryTimer();
   const now = Date.now();
-  const deadlines = notices
-    .filter(autoExpires)
-    .map((notice) => notice.createdAt + NOTICE_VISIBLE_MS)
-    .filter((deadline) => deadline > now);
-  if (deadlines.length === 0) return;
+  let nextDeadline = Infinity;
+  for (const notice of notices) {
+    if (!autoExpires(notice)) continue;
+    const deadline = notice.createdAt + NOTICE_VISIBLE_MS;
+    if (deadline > now && deadline < nextDeadline) nextDeadline = deadline;
+  }
+  if (nextDeadline === Infinity) return;
   expiryTimer = setTimeout(() => {
     expiryTimer = null;
     const current = Date.now();
@@ -109,7 +111,7 @@ function scheduleExpiry(): void {
       emit();
     }
     scheduleExpiry();
-  }, Math.min(...deadlines) - now);
+  }, nextDeadline - now);
 }
 
 function addNotice(input: AppNoticeInput): string {
@@ -123,10 +125,8 @@ function addNotice(input: AppNoticeInput): string {
     createdAt: Date.now(),
   };
   notices = [...notices, notice];
-  if (notices.length > MAX_NOTICES) {
-    const oldest = notices.find((item) => !item.exiting);
-    if (oldest) startNoticeExit([oldest.id]);
-  }
+  const active = notices.filter((item) => !item.exiting);
+  if (active.length > MAX_NOTICES) startNoticeExit([active[0].id]);
   emit();
   scheduleExpiry();
   return notice.id;
