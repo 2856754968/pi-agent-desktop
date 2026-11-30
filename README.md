@@ -11,12 +11,15 @@ This is a personal fork of [abcwyc/pi-agent-desktop](https://github.com/abcwyc/p
 | Change | Experience |
 | --- | --- |
 | Claude-style interface | Warm light and dark palettes, terracotta controls, updated sidebar, composer and message bubbles, and revised prose typography. |
-| Pixel crab companion | Animations follow agent thinking, output, tool execution, compaction and errors. Click to interact or drag horizontally above the composer. |
-| Home usage dashboard | Local session statistics, a 26-week token heatmap, 30-day per-model usage trends, model rankings, and book equivalents for token totals. |
+| Pixel crab companion | The crab reacts to thinking, streaming, tool calls, compaction, and errors. It plays music when one subagent is running and conducts up to three accompanying crabs when several are running. Click to interact or drag it above the composer. |
+| Home usage dashboard | The new-chat home greets you with the Pi icon and “Let's build something great”. The dashboard shows local session statistics, a 26-week token heatmap, 30-day model trends, model rankings, and book equivalents for token totals. |
 | Character ripple background | Click empty areas of the home screen to create waves. Rendering pauses while hidden and respects reduced motion. |
-| Reasoning slider | A slider inside the existing reasoning menu exposes levels supported by the selected model while retaining the original option rows. |
-| Message motion and home layout | Locally submitted user messages animate into view; the dashboard sits above the composer. Loading history does not replay entrance animations. |
+| Reasoning slider | The reasoning menu uses a slider with the selected model's supported levels and Auto. Drag to preview a level, release to apply it, or use the arrow keys. |
+| Chat motion and context usage | Customize message entrance motion, streamed text reveal, and the collapsed thinking preview. Choose a context meter style and color palette, with live previews at 25%, 65%, and 95% usage. |
+| Queued messages | Under **Settings → General → Queued messages**, choose one-at-a-time or all-at-once delivery separately for steering and follow-up messages. Project settings override the global defaults. |
 | Project renaming | Use a sidebar project's **… → Rename project** action to set a display name shared by the sidebar, timeline and project selectors. Project filtering also searches the new name. |
+
+The desktop sync baseline is `0.8.8` and the embedded Pi SDK is `1.7.0`. Recent updates speed up desktop startup, apply the saved language on the first render, and move resumed sessions up within their project groups. Model lists keep their cached catalog entries after refresh, and dismissing a notification no longer removes another notification when a new one arrives during the exit animation.
 
 The home dashboard and companion are on by default and can be disabled in Settings; previously saved opt-out preferences remain respected. Statistics are derived from local session history without uploading session content for analytics.
 
@@ -281,6 +284,7 @@ instrumentation.ts     Next.js server-side HTTP proxy initialization
 
 - [Ownership boundaries](./docs/ownership-boundaries.md) — the split with `pi-web` upstream, the rules for editing shared files, and how the automated sync decides
 - [Desktop updates and releases](./docs/desktop-updates.md)
+- [Pi plugin and tool guide (Chinese)](./claude%20code/Pi%20%E5%BC%80%E5%8F%91%E5%8A%A9%E6%89%8B%EF%BC%9A%E6%8F%92%E4%BB%B6%E4%B8%8E%E5%B7%A5%E5%85%B7%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.md)
 - [Git worktrees](./docs/worktrees.md)
 - [Pi session and project architecture](./AGENTS.md)
 
