@@ -25,6 +25,7 @@ export function getSupportedLocales(): string[] {
 export function resolveBrowserLocale(languages: readonly string[]): Locale {
   for (const language of languages) {
     const normalized = language.toLowerCase();
+    if (normalized === "ko" || normalized.startsWith("ko-")) return "ko";
     if (normalized === "en" || normalized.startsWith("en-")) return "en";
     if (normalized === "zh" || normalized === "zh-cn" || normalized.startsWith("zh-cn-")
       || normalized === "zh-sg" || normalized.startsWith("zh-sg-")

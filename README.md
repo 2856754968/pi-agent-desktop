@@ -19,7 +19,7 @@ This is a personal fork of [abcwyc/pi-agent-desktop](https://github.com/abcwyc/p
 | Queued messages | Under **Settings → General → Queued messages**, choose one-at-a-time or all-at-once delivery separately for steering and follow-up messages. Project settings override the global defaults. |
 | Project renaming | Use a sidebar project's **… → Rename project** action to set a display name shared by the sidebar, timeline and project selectors. Project filtering also searches the new name. |
 
-The desktop sync baseline is `0.8.8` and the embedded Pi SDK is `1.7.0`. Recent updates speed up desktop startup, apply the saved language on the first render, and move resumed sessions up within their project groups. Model lists keep their cached catalog entries after refresh, and dismissing a notification no longer removes another notification when a new one arrives during the exit animation.
+The desktop sync baseline is `0.8.9` and the embedded Pi SDK is `1.8.0`. Recent updates speed up desktop startup, apply the saved language on the first render, and move resumed sessions up within their project groups. Model lists keep their cached catalog entries after refresh, and dismissing a notification no longer removes another notification when a new one arrives during the exit animation.
 
 The home dashboard and companion are on by default and can be disabled in Settings; previously saved opt-out preferences remain respected. Statistics are derived from local session history without uploading session content for analytics.
 
