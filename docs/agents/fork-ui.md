@@ -258,8 +258,9 @@ as in `/relay-usage`. Undated records belong to all-time totals only. Dates, ran
 latest 26 weeks, aligned to Sunday; the stacked model chart covers the latest 30 days.
 Both retain their windows when the metric/ranking range changes. Daily model totals are
 projected with the same fork deduplication as totals. Model ranking initially shows five
-rows and expands to all recorded models. A time-based greeting heads the 480px panel
-aligned with the composer's left edge; the visible home refreshes every minute/on focus.
+rows and expands to all recorded models. The Pi logo and “Let's build something great”
+head the 480px panel aligned with the composer's left edge. The visible home refreshes
+every minute and on focus.
 No provider query, prompt content or local path is returned. USD estimates sum saved
 `usage.cost.total`, treating absent/invalid costs as zero exactly like `/relay-usage`;
 history is never repriced and the result is not relay billing. The previous official

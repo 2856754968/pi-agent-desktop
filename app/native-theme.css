@@ -10949,7 +10949,7 @@ html.dark .home-ripple-canvas { color: #a49ca6; border-top-color: #8ab4f8; }
    or expanded model lists need scrolling; there is no overlay clearance here. */
 .home-usage { align-self: stretch; min-height: 0; width: min(720px, calc(100% - 48px)); max-height: 100%; margin: 0 auto; padding: 26px 0 36px; border: 0; border-radius: 0; background: transparent; }
 .home-greeting { display: flex; gap: 10px; align-items: center; margin: 0 0 44px; font-size: 20px; font-weight: 500; line-height: 1.5; }
-.home-greeting > span { font-size: 30px; color: var(--accent); }
+.home-greeting > img { flex-shrink: 0; border-radius: 7px; }
 .home-usage-panel { width: min(480px, 100%); padding: 12px; border-radius: 14px; background: color-mix(in srgb, var(--text) 5%, var(--bg)); }
 .home-usage-header { margin-bottom: 10px; }
 .home-usage-tabs { background: transparent; gap: 2px; padding: 2px; }

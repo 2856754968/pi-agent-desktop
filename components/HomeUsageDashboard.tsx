@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 import { useEffect, useMemo, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useHomeExperience } from "@/hooks/useHomeExperience";
@@ -16,7 +17,6 @@ function Dashboard() {
   const { t, locale } = useI18n();
   const [range, setRange] = useState<HomeUsageRange>("all");
   const [expanded, setExpanded] = useState(false);
-  const [hour] = useState(() => new Date().getHours());
   const [bookPick] = useState(() => Math.random());
   const [tab, setTab] = useState<"overview" | "models">("overview");
   const [result, setResult] = useState<{ range: HomeUsageRange; data: HomeUsage } | null>(null);
@@ -93,7 +93,10 @@ function Dashboard() {
     ["favoriteModel", data?.favoriteModel ?? "—"],
   ] as const;
   return <section className="home-usage" aria-label={t("home.dashboard")} aria-busy={loading}>
-    <h1 className="home-greeting"><span aria-hidden="true">✳</span>{t(hour < 6 ? "home.greeting.night" : hour < 12 ? "home.greeting.morning" : hour < 18 ? "home.greeting.afternoon" : "home.greeting.evening")}</h1>
+    <h1 className="home-greeting" lang="en">
+      <Image src="/icons/home-pi.png" width={32} height={32} alt="" />
+      {"Let's build something great"}
+    </h1>
     <div className="home-usage-panel">
     <div className="home-usage-header">
       <div className="home-usage-tabs" role="group" aria-label={t("home.dashboard")}>
