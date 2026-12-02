@@ -21,7 +21,9 @@ export function ComposerOutbox({ items, onAction }: {
   };
   if (!items.length) return null;
   return (
-    <div className="composer-outbox" role="list" aria-label={t("chat.pendingMessages")}>
+    <div className="composer-outbox">
+      <div className="composer-outbox-label" role="status">{t("chat.pendingMessages")}</div>
+      <div role="list" aria-label={t("chat.pendingMessages")}>
       {items.map(item => (
         <div className="composer-outbox-row" role="listitem" key={item.id} aria-busy={busy === item.id}>
           <svg className="composer-outbox-mark" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -47,6 +49,7 @@ export function ComposerOutbox({ items, onAction }: {
           </div>
         </div>
       ))}
+      </div>
     </div>
   );
 }

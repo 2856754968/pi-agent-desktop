@@ -38,6 +38,7 @@ import { useIsMobile } from "@/hooks/useIsMobile";
 import { useMenuNavigation } from "@/hooks/useMenuNavigation";
 import { useEnterSendMode } from "@/hooks/useEnterSendMode";
 import { useI18n } from "@/hooks/useI18n";
+import type { ComposerDeliveryPhase } from "@/lib/composer-delivery";
 import type { ReactNode } from "react";
 import type { ContextUsage, SessionStatsInfo } from "@/lib/pi-types";
 import { ContextUsageRing } from "./ContextUsageRing";
@@ -258,6 +259,8 @@ interface Props {
   }) => void;
   queuedMessages?: QueuedMessages | null;
   onQueuedMessageAction?: (id: string, action: ComposerQueueAction) => Promise<void>;
+  reconnecting?: boolean;
+  composerDelivery?: { phase: ComposerDeliveryPhase; message: string; images?: AttachedImage[] } | null;
   /** Previous prompts (text only) — the composer restores their images too. */
   inputHistory?: ComposerHistoryEntry[];
   onRecallQueue?: () => void;
@@ -981,7 +984,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onCompact, onAbortCompaction, isCompacting, compactError, compactNotice, compactResult, summarizationRetry, toolPreset, onToolPresetChange,
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   savedDefaultThinkingLevel, onSetDefaultThinkingLevel,
-  retryInfo, onAbortRetry, routedModel, branchSummaryPending = false, onAbortBranchSummary, automation, onSetAutomation, queuedMessages, onQueuedMessageAction, inputHistory = [], onRecallQueue,
+  retryInfo, onAbortRetry, routedModel, branchSummaryPending = false, onAbortBranchSummary, automation, onSetAutomation, queuedMessages, onQueuedMessageAction, reconnecting, composerDelivery, inputHistory = [], onRecallQueue,
   slashCommands, slashCommandsLoading, onLoadSlashCommands, onGetArgumentCompletions, extensionUiOpen = false,
   onBuiltinCommand,
   onAudioUnlock,
@@ -3224,6 +3227,25 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               </div>
             );
           })()}
+          <div className="composer-delivery-status">
+            <div role="status" data-phase={composerDelivery?.phase}>
+              {composerDelivery?.phase === "sending" && t("chat.composerSending")}
+              {composerDelivery?.phase === "confirming" && t("chat.composerConfirming")}
+              {composerDelivery?.phase === "unconfirmed" && t("chat.composerUnconfirmed")}
+              {composerDelivery?.phase === "rejected" && t("chat.composerSendFailed")}
+              {!composerDelivery && reconnecting && t("chat.composerReconnecting")}
+            </div>
+            {(composerDelivery?.phase === "confirming" || composerDelivery?.phase === "unconfirmed") && (
+              <details>
+                <summary>{t("chat.composerOriginalMessage")}</summary>
+                <div className="composer-delivery-original">{composerDelivery.message}</div>
+                {composerDelivery.images?.map((image, index) => (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={index} src={image.previewUrl} alt={t("chat.queuedImages", { count: 1 })} />
+                ))}
+              </details>
+            )}
+          </div>
           <ComposerOutbox items={queuedMessages?.pending ?? []} onAction={onQueuedMessageAction} />
           <div
             ref={composerRef}

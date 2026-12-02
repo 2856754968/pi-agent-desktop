@@ -31,6 +31,7 @@ import type { SessionStatsInfo } from "@/lib/pi-types";
 import { mergeSessionStats, type SessionFileStats } from "@/lib/session-stats";
 import { userMessageKey } from "@/lib/prompt-recovery";
 import { AgentEventConnection } from "@/lib/agent-event-connection";
+import { createComposerSubmissionId, sendComposerCommand, type ComposerDeliveryPhase } from "@/lib/composer-delivery";
 import { stripAnsi } from "@/lib/ansi";
 import { withLiveUserEntryId, type DeliveredUserMessage } from "@/lib/message-keys";
 import { AGENT_EVENT_HEARTBEAT_MS, isNestedToolExecutionEvent, isSystemMessageEvent } from "@/lib/agent-event-wire";
@@ -409,6 +410,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
   const [streamState, dispatch] = useReducer(streamReducer, INITIAL_STREAMING_STATE);
   const [agentRunning, setAgentRunning] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [composerDelivery, setComposerDelivery] = useState<{
+    id: string;
+    phase: ComposerDeliveryPhase;
+    message: string;
+    images?: AttachedImage[];
+  } | null>(null);
   const [bashRunning, setBashRunning] = useState(false);
   const [pendingBash, setPendingBash] = useState<PendingBash | null>(null);
   const { automation, setAutomation, syncAutomation } = useSessionAutomation();
@@ -550,6 +558,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     eventConnectionRef.current = new AgentEventConnection({
       createSource: (sid) => new EventSource(`/api/agent/${encodeURIComponent(sid)}/events`),
       onEvent: (event) => handleAgentEventRef.current?.(event as AgentEvent),
+      onConnectionLost: () => setReconnecting(true),
       shouldMaintain: (sid) => (
         sessionHookMountedRef.current
         && sessionIdRef.current === sid
@@ -616,6 +625,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const previousIdentity = appliedIdentity;
     setAppliedIdentity(sessionIdentity);
     sessionGenerationRef.current += 1;
+    setComposerDelivery(null);
+    setReconnecting(false);
     runStatsRef.current = null;
     if (previousIdentity && scrollContainerRef.current) {
       const container = scrollContainerRef.current;
@@ -800,7 +811,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (typeof state?.totalActiveMs === "number") setLiveTotalActiveMs({ sessionId: sid, value: state.totalActiveMs });
   }, []);
 
-  const refreshContextUsage = useCallback(async (sid: string) => {
+  const refreshContextUsage = useCallback(async (sid: string, syncComposerQueue = false) => {
+    const generation = sessionGenerationRef.current;
     const runId = promptRunIdRef.current;
     const requestId = ++contextUsageRequestIdRef.current;
     try {
@@ -808,6 +820,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!res.ok) return;
       const data = await res.json() as { state?: AgentStateResponse };
       applyLiveUsage(data.state, sid, runId, requestId);
+      const queue = data.state?.queuedMessages;
+      if (syncComposerQueue && queue && sessionHookMountedRef.current && sessionIdRef.current === sid
+        && sessionGenerationRef.current === generation) {
+        setQueuedMessages(previous => ({ ...previous, ...mergeComposerQueueSnapshot(previous, queue) }));
+      }
     } catch {
       // A later message or the running-state poll retries the usage read.
     }
@@ -1248,6 +1265,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const closeEvents = useCallback(() => {
     eventConnectionRef.current?.close();
+    setReconnecting(false);
   }, []);
 
   const ensureEventsConnected = useCallback((sid: string) => (
@@ -1536,15 +1554,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [loadSession, notifyPromptStage, onAgentEnd, scheduleEventStreamClose, settleUiStage]);
 
   const waitForPromptSettlement = useCallback(async (sid: string, runId?: number) => {
+    const generation = sessionGenerationRef.current;
+    const isCurrent = () => sessionHookMountedRef.current && sessionIdRef.current === sid
+      && sessionGenerationRef.current === generation && (runId === undefined || promptRunIdRef.current === runId);
     await delay(PROMPT_SETTLE_INITIAL_DELAY_MS);
     const startedAt = Date.now();
 
     while (agentRunningRef.current && Date.now() - startedAt < PROMPT_SETTLE_MAX_MS) {
-      if (runId !== undefined && promptRunIdRef.current !== runId) return;
+      if (!isCurrent()) return;
       try {
         const res = await fetch(`/api/agent/${encodeURIComponent(sid)}`);
         if (res.ok) {
           const data = await res.json() as { running?: boolean; state?: AgentStateResponse };
+          if (!isCurrent()) return;
           const state = data.state;
           syncLiveModel(state);
           if (!data.running || !state || (!state.isStreaming && !state.isPromptRunning)) {
@@ -1681,11 +1703,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       case "session_ended":
         if (!sid || event.sessionId !== sid) return;
         endedSessionRef.current = sid;
+        setReconnecting(false);
         cancelEventStreamGrace();
         deleteSessionViewSnapshot(sid);
         onSessionEnded?.(sid);
         return;
       case "connected": {
+        setReconnecting(false);
         dispatch({ type: "end" });
         if (Array.isArray(event.pendingExtensionUiIds)) {
           // The server replays what it still holds right after this event.
@@ -1702,7 +1726,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         if (sid) {
           if (agentRunningRef.current) void reconcileAgentState(sid);
-          else void refreshContextUsage(sid);
+          else void refreshContextUsage(sid, true);
         }
         break;
       }
@@ -2014,6 +2038,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [addNotice, cancelEventStreamGrace, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, onSessionEnded, opts.chatInputRef, reconcileAgentState, refreshContextUsage, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncAutomation, syncLiveModel]);
   handleAgentEventRef.current = handleAgentEvent;
 
+  const beginComposerDelivery = useCallback((message: string, images?: AttachedImage[]) => {
+    const id = createComposerSubmissionId();
+    const generation = sessionGenerationRef.current;
+    const isCurrent = () => sessionHookMountedRef.current && sessionGenerationRef.current === generation;
+    setComposerDelivery({ id, phase: "sending", message, images });
+    const update = (phase: ComposerDeliveryPhase | null) => {
+      if (isCurrent()) {
+        setComposerDelivery(previous => previous?.id === id
+          ? (phase ? { ...previous, phase } : null)
+          : previous);
+      }
+    };
+    return { id, isCurrent, update };
+  }, []);
+
   const handleSend = useCallback(async (message: string, images?: AttachedImage[]) => {
     const trimmedMessage = message.trim();
     if (!trimmedMessage && !images?.length) return;
@@ -2056,6 +2095,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return;
     }
 
+    const delivery = beginComposerDelivery(message, images);
     const promptRunId = promptRunIdRef.current + 1;
     cancelEventStreamGrace();
     rpcPromptPendingRef.current = true;
@@ -2082,7 +2122,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
     const piImages = images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
     let sentSessionId: string | null = null;
-    let promptRequestStarted = false;
 
     try {
       if (isNew && newSessionCwd) {
@@ -2098,39 +2137,41 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             await sendAgentCommand(sid, { type: "set_model", provider: selectedModel.provider, modelId: selectedModel.modelId });
           }
         }
-        await ensureEventsConnected(sid);
-        promptRequestStarted = true;
-        await sendAgentCommand(sid, {
-          type: "prompt",
-          message,
-          ...(piImages?.length ? { images: piImages } : {}),
-        });
-        promoteNewSession(1, message);
       } else if (session) {
         sentSessionId = session.id;
-        await ensureEventsConnected(session.id);
-        promptRequestStarted = true;
-        await sendAgentCommand(session.id, {
-          type: "prompt",
-          message,
-          ...(piImages?.length ? { images: piImages } : {}),
-        });
       } else {
         throw new Error("No active session for the prompt");
       }
-      if (isSlashCommandPrompt && sentSessionId) {
-        void waitForPromptSettlement(sentSessionId, promptRunId);
-      }
-    } catch (e) {
-      console.error("Failed to send message:", e);
-      const definitivelyRejected = !promptRequestStarted || isPromptRejectedError(e);
-      // A transport/proxy failure after dispatch is ambiguous: the server may
-      // have accepted the prompt before the response was lost. Keep SSE alive
-      // until server state confirms the run is idle.
-      if (!definitivelyRejected && sentSessionId) {
-        void waitForPromptSettlement(sentSessionId, promptRunId);
+      const sid = sentSessionId;
+      await ensureEventsConnected(sid);
+      // The composer still owns this submission even if switching sessions
+      // interrupted its connection before the POST was issued.
+      if (!delivery.isCurrent()) {
+        restoreSubmission(message, images, composerDraftKey);
         return;
       }
+      let settling = false;
+      const result = await sendComposerCommand(sid, delivery.id, {
+        type: "prompt", message, ...(piImages?.length ? { images: piImages } : {}),
+      }, () => {
+        delivery.update("confirming");
+        settling = true;
+        void waitForPromptSettlement(sid, promptRunId);
+      }, delivery.isCurrent);
+      if (result.outcome === "rejected") throw result.error ?? new Error(t("chat.composerSendFailed"));
+      if (!delivery.isCurrent()) return;
+      if (result.outcome === "unconfirmed") {
+        delivery.update("unconfirmed");
+        return;
+      }
+      delivery.update(null);
+      promoteNewSession(1, message);
+      if (isSlashCommandPrompt && !settling) void waitForPromptSettlement(sid, promptRunId);
+    } catch (e) {
+      console.error("Failed to send message:", e);
+      restoreSubmission(message, images, composerDraftKey);
+      delivery.update("rejected");
+      if (!delivery.isCurrent() || promptRunIdRef.current !== promptRunId) return;
       rpcPromptPendingRef.current = false;
       setMessages((prev) => {
         const optimisticIndex = prev.lastIndexOf(userMsg);
@@ -2138,8 +2179,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           ? prev
           : [...prev.slice(0, optimisticIndex), ...prev.slice(optimisticIndex + 1)];
       });
-      addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
-      restoreSubmission(message, images, composerDraftKey);
+      if (e instanceof Error && e.message !== t("chat.composerSendFailed")) {
+        addNotice({ type: "error", message: e.message });
+      }
       optimisticUserMessageKeyRef.current = null;
       // Rejection only describes this submission. Another tab or an event we
       // missed may still have a real run active for the same session, so keep
@@ -2154,7 +2196,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t]);
+  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, beginComposerDelivery, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (agentRunningRef.current || bashRunningRef.current) return;
@@ -2701,22 +2743,24 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const handleFollowUp = useCallback(async (message: string, images?: AttachedImage[]) => {
     const sid = sessionIdRef.current;
-    const generation = sessionGenerationRef.current;
     if (!sid || editEntryId) {
       restoreSubmission(message, images, composerDraftKey);
       return;
     }
-    try {
-      await sendAgentCommand(sid, {
-        type: "queue_composer", message,
-        images: images?.map(image => ({ type: "image", data: image.data, mimeType: image.mimeType })),
-      });
-    } catch (error) {
-      // Only explicit server rejection proves the outbox did not accept it.
-      if (error instanceof Error && "status" in error) restoreSubmission(message, images, composerDraftKey);
-      if (sessionGenerationRef.current === generation) addNotice({ type: "error", message: String(error) });
+    const delivery = beginComposerDelivery(message, images);
+    const result = await sendComposerCommand(sid, delivery.id, {
+      type: "queue_composer", message,
+      images: images?.map(image => ({ type: "image", data: image.data, mimeType: image.mimeType })),
+    }, () => delivery.update("confirming"), delivery.isCurrent);
+    if (result.outcome === "rejected") {
+      restoreSubmission(message, images, composerDraftKey);
+      delivery.update("rejected");
+      if (delivery.isCurrent() && result.error) addNotice({ type: "error", message: result.error.message });
+    } else {
+      delivery.update(result.outcome === "unconfirmed" ? "unconfirmed" : null);
+      if (result.outcome === "accepted" && delivery.isCurrent()) void refreshContextUsage(sid, true);
     }
-  }, [addNotice, composerDraftKey, editEntryId, restoreSubmission]);
+  }, [addNotice, beginComposerDelivery, composerDraftKey, editEntryId, refreshContextUsage, restoreSubmission]);
 
   const handleQueuedMessageAction = useCallback(async (id: string, action: "send" | "edit" | "delete") => {
     const sid = sessionIdRef.current;
@@ -3245,7 +3289,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // State
     data, loading, error, activeLeafId, messages, activeToolResults, liveUserEntryIds, entryIds, historyCursor, hasEarlierMessages, streamState,
     agentRunning, modelNames, modelList, modelError, modelScopeWarnings: visibleModelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
-    retryInfo, contextUsage, systemPrompt, forkingEntryId, retryLoad, dismissModelScopeWarnings,
+    retryInfo, reconnecting: agentRunning && reconnecting, composerDelivery,
+    contextUsage, systemPrompt, forkingEntryId, retryLoad, dismissModelScopeWarnings,
     isCompacting, compactError, compactNotice, compactResult, currentModel, displayModel, modelSwitching, sessionStats,
     slashCommands, slashCommandsLoading, queuedMessages,
     notices: noticeState.visible, addNotice, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput,

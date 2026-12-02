@@ -5,6 +5,7 @@ import { getComposerQueueVersion, getPendingComposerMessages } from "@/lib/compo
 import { cwdMissingBody, missingCwdFromBody } from "@/lib/missing-cwd";
 import { EXTENSION_REPORTED_CODE } from "@/lib/agent-client";
 import { errorMessage } from "@/lib/errors";
+import { isComposerSubmissionId, readComposerReceipt, recordComposerReceipt, type ComposerReceipt } from "@/lib/composer-receipts";
 
 // POST /api/agent/[id] - Send a command to an existing session
 export async function POST(
@@ -13,11 +14,29 @@ export async function POST(
 ) {
   const { id } = await params;
   let commandType: string | undefined;
-  let promptAccepted = false;
+  let submissionId: string | undefined;
+  let commandAccepted = false;
+  const recordReceipt = (outcome: ComposerReceipt) => {
+    if (submissionId) recordComposerReceipt(id, submissionId, outcome);
+  };
+  const acknowledge = (data: unknown) => {
+    commandAccepted = true;
+    recordReceipt("accepted");
+    return NextResponse.json({ success: true, data });
+  };
+  const rejection = () => {
+    if (commandAccepted) return {};
+    recordReceipt("rejected");
+    if (commandType === "prompt") return { code: "prompt_rejected", accepted: false };
+    return submissionId ? { accepted: false } : {};
+  };
 
   try {
     const body = await req.json() as { type: string; [key: string]: unknown };
     commandType = typeof body.type === "string" ? body.type : undefined;
+    if ((body.type === "prompt" || body.type === "queue_composer") && isComposerSubmissionId(body.composerSubmissionId)) {
+      submissionId = body.composerSubmissionId;
+    }
     const requestedToolNames = body.toolNames;
     if (
       requestedToolNames !== undefined
@@ -41,28 +60,18 @@ export async function POST(
       });
     }
     if (existing?.isAlive()) {
-      const result = await existing.send(body);
-      promptAccepted = body.type === "prompt";
-      return NextResponse.json({ success: true, data: result });
+      return acknowledge(await existing.send(body));
     }
 
     const filePath = await resolveSessionPath(id);
     if (!filePath) {
-      return NextResponse.json({
-        error: "Session not found",
-        ...(body.type === "prompt"
-          ? { code: "prompt_rejected", accepted: false }
-          : {}),
-      }, { status: 404 });
+      return NextResponse.json({ error: "Session not found", ...rejection() }, { status: 404 });
     }
 
     const { session } = await startRpcSession(id, filePath, undefined, {
       ...(toolNames !== undefined ? { toolNames } : {}),
     });
-    const result = await session.send(body);
-    promptAccepted = body.type === "prompt";
-
-    return NextResponse.json({ success: true, data: result });
+    return acknowledge(await session.send(body));
   } catch (error) {
     // Read by its fields: the wrapper that threw may come from another route's bundle.
     const missingCwd = missingCwdFromBody(error);
@@ -71,9 +80,7 @@ export async function POST(
       error: errorMessage(error),
       ...(missingCwd ? cwdMissingBody(missingCwd) : {}),
       ...((error as { code?: unknown } | null)?.code === EXTENSION_REPORTED_CODE ? { code: EXTENSION_REPORTED_CODE } : {}),
-      ...(commandType === "prompt" && !promptAccepted
-        ? { code: "prompt_rejected", accepted: false }
-        : {}),
+      ...rejection(),
     }, { status: status === 404 ? status : 500 });
   }
 }
@@ -84,6 +91,13 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  const searchParams = new URL(req.url).searchParams;
+  const submissionId = searchParams.get("composerReceipt");
+  if (isComposerSubmissionId(submissionId)) {
+    return NextResponse.json({ receipt: readComposerReceipt(id, submissionId) }, {
+      headers: { "Cache-Control": "no-store" },
+    });
+  }
 
   try {
     const session = getRpcSession(id);
@@ -94,7 +108,7 @@ export async function GET(
 
     const state = await session.send({ type: "get_state" }) as Record<string, unknown>;
     // Status reads leave out the system prompt, most of the reply (agentStatusUrl()).
-    if (new URL(req.url).searchParams.get("systemPrompt") === "0") delete state.systemPrompt;
+    if (searchParams.get("systemPrompt") === "0") delete state.systemPrompt;
     return NextResponse.json({ running: true, state });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });

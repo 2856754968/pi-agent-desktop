@@ -46,6 +46,7 @@ type FailReason = NonNullable<DebugEventConnectionSnapshot["lastError"]>["reason
 export interface AgentEventConnectionOptions {
   createSource(sessionId: string): AgentEventSourceLike;
   onEvent(event: AgentEventLike): void;
+  onConnectionLost?(sessionId: string): void;
   shouldMaintain(sessionId: string): boolean;
   readinessTimeoutMs: number;
   reconnectDelayMs: number;
@@ -257,8 +258,14 @@ export class AgentEventConnection {
     if (this.current !== connection) return;
     this.lastError = { reason, message: reason === "startup_error" ? error.message : null, at: Date.now() };
     this.discard(connection, error);
-    if (error.status === "startup_error") this.stopRetrying();
-    else this.scheduleRetry(connection.sessionId);
+    if (error.status === "startup_error") {
+      this.stopRetrying();
+      return;
+    }
+    this.scheduleRetry(connection.sessionId);
+    if (this.retry?.sessionId === connection.sessionId) {
+      this.options.onConnectionLost?.(connection.sessionId);
+    }
   }
 
   private discard(connection: Connection, error: AgentEventConnectionError): void {

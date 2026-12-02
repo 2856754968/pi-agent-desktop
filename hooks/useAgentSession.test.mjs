@@ -52,8 +52,8 @@ test("keeps the session event stream open through the idle grace window", () => 
   assert.match(agentSettledSource, /onAgentEnd\?\.\(takeRunStats\(runStatsRef, event\.aborted === true\)\)/);
   assert.match(promptDoneSource, /notifyPromptStage\(runId, event\.aborted === true\)/);
   assert.match(promptDoneSource, /scheduleEventStreamClose\(sid\)/);
-  assert.match(sendSource, /const definitivelyRejected = !promptRequestStarted/);
-  assert.match(sendSource, /if \(!definitivelyRejected && sentSessionId\) \{[\s\S]*?waitForPromptSettlement/);
+  assert.match(sendSource, /delivery\.update\("confirming"\);[\s\S]*?waitForPromptSettlement/);
+  assert.match(sendSource, /if \(result\.outcome === "unconfirmed"\) \{\s*delivery\.update\("unconfirmed"\);\s*return;/);
   assert.match(sendSource, /restoreSubmission\(message, images, composerDraftKey\);[\s\S]*?if \(sentSessionId\) \{[\s\S]*?reconcileAgentState\(sentSessionId\);[\s\S]*?return;[\s\S]*?\}[\s\S]*?closeEvents\(\)/);
   assert.doesNotMatch(
     sendSource,

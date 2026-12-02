@@ -10275,6 +10275,42 @@ html.native-desktop :is(
   box-shadow: none;
 }
 
+.composer-delivery-status {
+  margin-inline: 18px;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+}
+
+.composer-delivery-status > :not(:empty) {
+  padding-block-end: 4px;
+}
+
+.composer-delivery-status [data-phase="rejected"] {
+  color: var(--danger);
+}
+
+.composer-delivery-status summary {
+  cursor: pointer;
+}
+
+.composer-delivery-original {
+  max-height: 120px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.composer-delivery-status img {
+  max-width: 64px;
+  max-height: 64px;
+}
+
+.composer-outbox-label {
+  padding: 3px 6px;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+}
+
 /* One action in the editor; editable pending messages dock above its surface. */
 .composer-outbox {
   margin: 0 18px -12px;

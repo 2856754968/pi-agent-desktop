@@ -49,7 +49,7 @@ export function agentStatusUrl(sessionId: string): string {
 export async function sendAgentCommand<T = unknown>(
   sessionId: string,
   command: Record<string, unknown>,
-  options?: { signal?: AbortSignal },
+  options?: { signal?: AbortSignal; requireAcknowledgement?: boolean },
 ): Promise<T> {
   const res = await fetch(`/api/agent/${encodeURIComponent(sessionId)}`, {
     method: "POST",
@@ -72,6 +72,9 @@ export async function sendAgentCommand<T = unknown>(
       body.accepted,
       missingCwdFromBody(body) ?? undefined,
     );
+  }
+  if (options?.requireAcknowledgement && body.success !== true) {
+    throw new Error("Agent did not acknowledge the command");
   }
   return body.data as T;
 }

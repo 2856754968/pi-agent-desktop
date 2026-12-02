@@ -29,7 +29,7 @@ test("status reads of a session's state leave out its system prompt (#1302)", as
 
   const { agentStatusUrl } = await jiti.import("../../../lib/agent-client.ts");
   const { startRpcSession } = await jiti.import("../../../lib/rpc-manager.ts");
-  const { GET } = await jiti.import("./[id]/route.ts");
+  const { GET, POST } = await jiti.import("./[id]/route.ts");
   const started = await startRpcSession("__new__agent-state", "", cwd, {});
   session = started.session;
   const realSessionId = started.realSessionId;
@@ -53,4 +53,24 @@ test("status reads of a session's state leave out its system prompt (#1302)", as
   assert.deepEqual(status.body.state, rest);
   assert.ok(full.bytes > 300_000);
   assert.ok(status.bytes < 2_000);
+
+  await t.test("the route records a receipt for an accepted or rejected queued message", async () => {
+    const commandUrl = `http://localhost/api/agent/${encodeURIComponent(realSessionId)}`;
+    const params = { params: Promise.resolve({ id: realSessionId }) };
+    const submit = (body) => POST(new Request(commandUrl, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }), params);
+    for (const [message, outcome] of [["queued message", "accepted"], ["", "rejected"]]) {
+      const id = crypto.randomUUID().replaceAll("-", "");
+      const receiptUrl = `${commandUrl}?composerReceipt=${id}`;
+      assert.deepEqual(await (await GET(new Request(receiptUrl), params)).json(), { receipt: null });
+      const response = await submit({ type: "queue_composer", message, composerSubmissionId: id });
+      const body = await response.json();
+      assert.equal(response.ok, outcome === "accepted");
+      if (body.success) await submit({ type: "take_composer_message", id: body.data.id });
+      else assert.equal(body.accepted, false);
+      assert.deepEqual(await (await GET(new Request(receiptUrl), params)).json(), { receipt: outcome });
+    }
+  });
 });
