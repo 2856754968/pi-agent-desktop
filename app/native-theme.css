@@ -12363,3 +12363,20 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
 }
 
 .file-tree-delete-confirm { color: var(--danger); }
+
+/* The reveal toggle sits beside the password field: a quiet icon button, not
+   the accent-filled submit. */
+.web-login-form .web-login-reveal {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.web-login-form .web-login-reveal:not(:disabled):hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
