@@ -2170,6 +2170,21 @@ html.dark .sidebar-view-switcher-thumb {
   margin: 0 10px 6px;
 }
 
+.sidebar-activity-filter {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  margin: 0 10px 6px;
+}
+
+.sidebar-activity-filter .app-select-trigger {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 3px 7px;
+  font-size: var(--fs-caption);
+}
+
 .sidebar-search-icon {
   position: absolute;
   left: 8px;

@@ -39,6 +39,8 @@ import { useProjectWorktreeActions } from "@/hooks/useProjectWorktreeActions";
 import { getRecentProjects, PathLabel } from "./path-ui";
 import { APP_PREF_KEYS, getPref, getPrefJson, removePref, setPref, setPrefJson } from "@/lib/app-prefs";
 import { groupByProject } from "@/lib/project-group";
+import { filterSessionsByActivity, SESSION_ACTIVITY_FILTERS, type SessionActivityFilter } from "@/lib/session-activity-filter";
+import { AppSelect } from "./AppSelect";
 import { getProjectDisplayName, getProjectDisplayNames } from "@/lib/project-display";
 import { notifyDesktop } from "@/lib/desktop-notify";
 import { revealItemInDirNative } from "@/lib/desktop-native";
@@ -367,6 +369,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   }, []);
   const windowDrag = useWindowDrag();
   const [sessionQuery, setSessionQuery] = useState("");
+  const [activityFilter, setActivityFilter] = useState<SessionActivityFilter>("all");
   // Content search (server-side, across every session) vs. the default title
   // filter over the loaded project tree. Enter engages it; clearing the box
   // (Escape or the clear button) drops back to the title filter.
@@ -559,6 +562,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // The chat whose conversation is being copied into a project (the picker is open for it).
   const [continueChat, setContinueChat] = useState<SessionInfo | null>(null);
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
+  const [awaitingInputSessionIds, setAwaitingInputSessionIds] = useState<Set<string>>(() => new Set());
   const [externalSubagents, setExternalSubagents] = useState<Record<string, number>>({});
   const [unreadSessionIds, setUnreadSessionIds] = useState<Set<string>>(() => loadUnreadSessionIds());
   const previousRunningSessionIdsRef = useRef<Set<string>>(new Set());
@@ -596,6 +600,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         sessions: SessionInfo[];
         sessionListVersion: number;
         runningSessionIds?: string[];
+        awaitingInputSessionIds?: string[];
         completionNotificationSuppressedSessionIds?: string[];
         chatWorkspaceCwd?: string | null;
       };
@@ -607,6 +612,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       // live SSE stream is connected, a slow session-list fetch cannot overwrite it.
       if (!sseAuthoritativeRef.current) {
         setRunningSessionIds(new Set(data.runningSessionIds ?? []));
+        setAwaitingInputSessionIds(new Set(data.awaitingInputSessionIds ?? []));
       }
       // Drop markers for deleted sessions and for subagents, whose completion
       // is intentionally silent even if an older client marked them unread.
@@ -738,6 +744,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           const data = JSON.parse(e.data) as {
             type?: string;
             runningSessionIds?: string[];
+            awaitingInputSessionIds?: string[];
             sessionListVersion?: number;
             sessionUiStateRevision?: number | null;
             externalSubagents?: Record<string, number>;
@@ -745,6 +752,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           if (data.type === "running") {
             sseAuthoritativeRef.current = true;
             setRunningSessionIds(new Set(data.runningSessionIds ?? []));
+            setAwaitingInputSessionIds(new Set(data.awaitingInputSessionIds ?? []));
             setExternalSubagents(data.externalSubagents ?? {});
             sessionUiRef.current.noteRevision(data.sessionUiStateRevision);
           }
@@ -1507,10 +1515,18 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // Runs of scheduled tasks live under Scheduled, not in the project tree: an
   // hourly task would otherwise bury the sessions the user started themselves.
   const treeSessions = allSessions.filter((session) => session.relation?.kind !== "scheduled");
-  const filteredSessions = trimmedSessionQuery
-    ? treeSessions.filter((session) =>
-        (session.name ?? "").toLowerCase().includes(trimmedSessionQuery)
-        || session.firstMessage.toLowerCase().includes(trimmedSessionQuery))
+  const filteringActivity = activityFilter !== "all";
+  const revealingMatches = Boolean(trimmedSessionQuery) || filteringActivity;
+  const filteredSessions = revealingMatches
+    ? filterSessionsByActivity(treeSessions, activityFilter, {
+        running: runningSessionIds,
+        awaitingInput: awaitingInputSessionIds,
+        unread: unreadSessionIds,
+      }, (session) => (
+        !trimmedSessionQuery
+        || (session.name ?? "").toLowerCase().includes(trimmedSessionQuery)
+        || session.firstMessage.toLowerCase().includes(trimmedSessionQuery)
+      ))
     : treeSessions;
   const chatSessions = filteredSessions
     .filter((session) => session.workspaceKind === "chat" || isChatCwd(session.cwd))
@@ -1518,18 +1534,37 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const projectSessions = filteredSessions.filter(
     (session) => session.workspaceKind !== "chat" && !isChatCwd(session.cwd),
   );
+  const visibleActivityIds = filteringActivity
+    ? new Set(filteredSessions.map(session => session.id))
+    : undefined;
+  const fullFamilies = filteringActivity ? listSessionFamilies(treeSessions) : [];
+  const fullFamiliesByRoot = new Map(fullFamilies.map(family => [family.root.id, family]));
   const allChatFamilies = listSessionFamilies(chatSessions);
-  // Pinned first, then by recency. Archived chats leave the list unless a search is looking for them.
+  for (const family of allChatFamilies) {
+    family.latestModified = fullFamiliesByRoot.get(family.root.id)?.latestModified ?? family.latestModified;
+  }
+  // Pinned first, then by recency. Reveal archived matches while filtering.
   const orderedChatFamilies = orderChatFamilies(allChatFamilies, pinnedChats);
-  const chatFamilies = trimmedSessionQuery
+  const chatFamilies = revealingMatches
     ? orderedChatFamilies
     : orderedChatFamilies.filter((family) => !archivedChats.has(family.root.id));
-  const archivedChatFamilies = trimmedSessionQuery
+  const archivedChatFamilies = revealingMatches
     ? []
     : orderedChatFamilies.filter((family) => archivedChats.has(family.root.id));
   const sessionFamilies = listSessionFamilies(projectSessions);
   const sessionsById = useMemo(() => new Map(allSessions.map((session) => [session.id, session])), [allSessions]);
-  const allProjects = groupByProject(projectSessions, { runningIds: runningSessionIds, unreadIds: unreadSessionIds });
+  const matchingProjects = groupByProject(projectSessions, { runningIds: runningSessionIds, unreadIds: unreadSessionIds });
+  const fullProjects = filteringActivity
+    ? groupByProject(treeSessions.filter(session => !isChatCwd(session.cwd)))
+    : [];
+  const fullProjectsByRoot = new Map(fullProjects.map(group => [group.projectRoot, group]));
+  const matchingProjectsByRoot = new Map(matchingProjects.map(group => [group.projectRoot, group]));
+  const allProjects = filteringActivity
+    ? fullProjects.flatMap(({ projectRoot }) => {
+        const group = matchingProjectsByRoot.get(projectRoot);
+        return group ? [group] : [];
+      })
+    : matchingProjects;
   const activeProjects = pinnedFirst(
     allProjects.filter((group) => !archivedProjectRoots.has(group.projectRoot)),
     (group) => pinnedProjects.has(group.projectRoot),
@@ -1539,10 +1574,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // A search looks inside the archive too, and unfolds it to show the matches.
   const archivedProjects = allProjects.filter((group) => archivedProjectRoots.has(group.projectRoot));
   const archivedDisplayNames = getProjectDisplayNames(archivedProjects.map((group) => group.projectRoot), projectNames);
-  const archiveShown = archiveExpanded || Boolean(trimmedSessionQuery);
+  const archiveShown = archiveExpanded || revealingMatches;
   const canCollapseAllProjects = activeProjects.some((group) => !collapsedProjects.has(group.projectRoot));
   const canExpandAllProjects = activeProjects.some((group) => collapsedProjects.has(group.projectRoot));
-  const timelineFamilies = projectViewMode === "timeline"
+  const timelineFamilies = projectViewMode === "timeline" && !filteringActivity
     ? sessionFamilies.filter((family) => (trimmedSessionQuery || !archivedSessions.has(family.root.id)) && (
         !archivedProjectRoots.has(family.root.projectRoot ?? family.root.cwd)
       )).sort((a, b) => b.root.modified.localeCompare(a.root.modified))
@@ -1562,13 +1597,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     ? selectedProjectObject.root
     : null;
   // A search always lists every match, folded or not.
-  const chatsFolded = !trimmedSessionQuery && chatsCollapsed;
-  // Search reveals both active and archived matches without overwriting folds.
-  const projectsSectionFolded = !trimmedSessionQuery && projectsSectionCollapsed;
-  let visibleChatFamilies = trimmedSessionQuery
+  const chatsFolded = !revealingMatches && chatsCollapsed;
+  const projectsSectionFolded = !revealingMatches && projectsSectionCollapsed;
+  let visibleChatFamilies = revealingMatches
     ? chatFamilies
     : chatFamilies.slice(0, MAX_VISIBLE_CHAT_SESSIONS * (chatSessionPages + 1));
-  if (!trimmedSessionQuery && selectedSessionId) {
+  if (!revealingMatches && selectedSessionId) {
     const selectedFamily = chatFamilies.find((family) => (
       family.root.id === selectedSessionId
       || family.subagents.some((session) => session.id === selectedSessionId)
@@ -1590,14 +1624,17 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   };
 
   const renderChatFamily = (family: (typeof chatFamilies)[number]) => {
-    const [node] = buildSessionTree([family.root, ...family.subagents]);
-    if (!node) return null;
     const id = family.root.id;
+    const fullFamily = fullFamiliesByRoot.get(id) ?? family;
+    const familySessions = [fullFamily.root, ...fullFamily.subagents];
+    const [node] = buildSessionTree(familySessions, visibleActivityIds);
+    if (!node) return null;
     return (
       <SessionFamilyItem
         sessionsById={sessionsById}
         node={node}
-        familySessions={[family.root, ...family.subagents]}
+        familySessions={familySessions}
+        revealMatches={filteringActivity}
         selectedSessionId={selectedSessionId}
         runningSessionIds={runningSessionIds}
         unreadSessionIds={unreadSessionIds}
@@ -1627,14 +1664,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
 
   const renderProjectGroup = (group: ReturnType<typeof groupByProject>[number], archived = false) => {
     // Archived projects open folded and unfold only for this visit.
-    const isCollapsed = !trimmedSessionQuery && (archived
+    const isCollapsed = !revealingMatches && (archived
       ? !expandedArchivedProjects.has(group.projectRoot)
       : collapsedProjects.has(group.projectRoot));
     const isActive = group.projectRoot === projectRootFor(selectedCwd);
     const runningCount = group.runningIds.size;
     const unreadCount = group.unreadIds.size;
-    const fullGroupTree = buildSessionTree(group.sessions);
-    const archivedGroupTree = trimmedSessionQuery
+    const projectSessions = fullProjectsByRoot.get(group.projectRoot)?.sessions ?? group.sessions;
+    const fullGroupTree = buildSessionTree(projectSessions, visibleActivityIds);
+    const archivedGroupTree = revealingMatches
       ? []
       : fullGroupTree.filter((node) => archivedSessions.has(node.session.id));
     const unarchivedGroupTree = archivedGroupTree.length > 0
@@ -1645,12 +1683,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     const showingArchived = projectsShowingArchived.has(group.projectRoot);
     const extraPages = projectSessionPages[group.projectRoot] ?? 0;
     const visibleSessionLimit = MAX_VISIBLE_PROJECT_SESSIONS * (extraPages + 1);
-    let visibleGroupTree = trimmedSessionQuery
+    let visibleGroupTree = revealingMatches
       ? groupTree
       : groupTree.slice(0, visibleSessionLimit);
     // Keep the selected session reachable even when it is older than the
     // collapsed preview window.
-    if (!trimmedSessionQuery && selectedSessionId) {
+    if (!revealingMatches && selectedSessionId) {
       const selectedRoot = groupTree.find((node) => treeContainsSession(node, selectedSessionId));
       if (selectedRoot && !visibleGroupTree.includes(selectedRoot)) {
         visibleGroupTree = [...visibleGroupTree.slice(0, -1), selectedRoot];
@@ -1797,7 +1835,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         {!isCollapsed && (
           <div className="sidebar-project-tree-children">
             {visibleGroupTree.map((node) => {
-              const nodeFamily = sessionFamilies.find(
+              const nodeFamily = fullFamiliesByRoot.get(node.session.id) ?? sessionFamilies.find(
                 (family) => family.root.id === node.session.id,
               );
               return (
@@ -1806,6 +1844,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                 key={node.session.id}
                 node={node}
                 familySessions={nodeFamily ? [nodeFamily.root, ...nodeFamily.subagents] : undefined}
+                revealMatches={filteringActivity}
                 selectedSessionId={selectedSessionId}
                 runningSessionIds={runningSessionIds}
                 unreadSessionIds={unreadSessionIds}
@@ -2148,6 +2187,19 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           </button>
         )}
       </div>
+      <div className="sidebar-activity-filter" data-no-drag data-tauri-drag-region={desktopPlatform ? "false" : undefined}>
+        <AppSelect
+          aria-label={t("sidebar.activityFilter")}
+          value={activityFilter}
+          options={SESSION_ACTIVITY_FILTERS.map(value => ({ value, label: t(`sidebar.activity.${value}`) }))}
+          onValueChange={(value) => {
+            const next = SESSION_ACTIVITY_FILTERS.find(option => option === value);
+            if (!next) return;
+            setActivityFilter(next);
+            setContentSearch(false);
+          }}
+        />
+      </div>
       {/* Chats sit beside Projects: the same session model and event stream,
           but a model-only workspace that never enters project grouping. */}
       <SessionSearch
@@ -2240,7 +2292,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           ))}
           {!loading && !error && chatFamilies.length === 0 && (
             <div className="sidebar-chats-empty">
-              {trimmedSessionQuery ? t("sidebar.noMatchingSessions") : t("sidebar.noChats")}
+              {revealingMatches ? t("sidebar.noMatchingSessions") : t("sidebar.noChats")}
             </div>
           )}
           {hiddenChatFamilyCount > 0 && (
@@ -2318,7 +2370,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
             </button>
           </div>
         </div>
-        {!projectsSectionFolded && (activeProjects.length === 0 && !(trimmedSessionQuery && archivedProjects.length > 0) ? (
+        {!projectsSectionFolded && (activeProjects.length === 0 && !(revealingMatches && archivedProjects.length > 0) ? (
           <div className="sidebar-project-tree-empty">
             {loading
               ? t("sidebar.loading")
@@ -2337,7 +2389,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                     </button>
                   </div>
                 )
-              : trimmedSessionQuery
+              : revealingMatches
                 ? t("sidebar.noMatchingSessions")
                 : (
                   <div className="sidebar-empty-action">
@@ -2358,7 +2410,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                   </div>
                 )}
           </div>
-        ) : projectViewMode === "timeline"
+        ) : projectViewMode === "timeline" && !filteringActivity
           ? renderTimeline()
           : activeProjects.map((group) => renderProjectGroup(group)))}
         {!projectsSectionFolded && archivedProjects.length > 0 && (
@@ -2568,6 +2620,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
 function SessionFamilyItem({
   node,
   depth = 0,
+  revealMatches = false,
   selectedSessionId,
   runningSessionIds,
   unreadSessionIds,
@@ -2590,6 +2643,7 @@ function SessionFamilyItem({
   /** C1: the family a side chat row is numbered in, as its tab and the Agents panel number it. */
   sideFamily?: SessionInfo[];
   depth?: number;
+  revealMatches?: boolean;
   selectedSessionId: string | null;
   runningSessionIds: Set<string>;
   unreadSessionIds: Set<string>;
@@ -2613,7 +2667,7 @@ function SessionFamilyItem({
   // running and selected state (familySessions) and shows how many there are.
   const expandedRows = useSyncExternalStore(subscribeExpandedSubagentRows, readExpandedSubagentRows, serverExpandedSubagentRows);
   const hasChildren = node.children.length > 0;
-  const collapsed = hasChildren && !expandedRows.has(node.session.id);
+  const collapsed = hasChildren && !revealMatches && !expandedRows.has(node.session.id);
   const childCount = hasChildren ? countTreeDescendants(node) : 0;
   const selectedInChildren = Boolean(selectedSessionId)
     && node.session.id !== selectedSessionId
@@ -2657,7 +2711,7 @@ function SessionFamilyItem({
           hasChildren={hasChildren}
           childCount={childCount}
           collapsed={collapsed}
-          onToggleCollapse={() => setSubagentRowExpanded(node.session.id, collapsed)}
+          onToggleCollapse={revealMatches ? undefined : () => setSubagentRowExpanded(node.session.id, collapsed)}
           isFork={node.session.relation?.kind === "fork"}
           forkSourceTitle={forkOrigin ? sessionRowTitle(forkOrigin) : undefined}
           subtitle={subtitle}
@@ -2670,6 +2724,7 @@ function SessionFamilyItem({
               key={child.session.id}
               node={child}
               depth={depth + 1}
+              revealMatches={revealMatches}
               selectedSessionId={selectedSessionId}
               runningSessionIds={runningSessionIds}
               unreadSessionIds={unreadSessionIds}
@@ -3159,7 +3214,7 @@ function SessionItem({
 
           {/* Fold toggle for the subagent runs and side chats below: folded
               by default, with their count so a folded row says what it holds (#237). */}
-          {hasChildren && (
+          {hasChildren && onToggleCollapse && (
             <button
               type="button"
               className={`session-item-children-toggle${collapsed ? " is-collapsed" : ""}`}

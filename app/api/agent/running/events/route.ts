@@ -1,12 +1,11 @@
-import { getRunningExternalSubagentsByParent, getRunningRpcSessionIds, subscribeRunningSessions } from "@/lib/rpc-manager";
+import { getAwaitingInputRpcSessionIds, getRunningExternalSubagentsByParent, getRunningRpcSessionIds, subscribeRunningSessions } from "@/lib/rpc-manager";
 import { getSessionListVersion } from "@/lib/session-reader";
 import { getSessionUiStateRevision } from "@/lib/session-ui-state";
 
 export const dynamic = "force-dynamic";
 
-// GET /api/agent/running/events - SSE stream of the set of currently-running
-// session ids. Pushes an update whenever any session starts or stops working,
-// so the sidebar never has to poll.
+// GET /api/agent/running/events - Stream running sessions and pending input
+// changes to every connected sidebar.
 export async function GET(req: Request) {
   let dispose = () => {};
   const stream = new ReadableStream({
@@ -40,25 +39,25 @@ export async function GET(req: Request) {
       // Subscribe BEFORE taking the initial snapshot so no state change can slip
       // through the gap between snapshot and subscription. Every frame carries
       // the session-list version: renames/deletes/creates in other windows bump
-      // it, letting connected sidebars refetch without waiting for focus.
-      // sessionUiStateRevision lets the sidebar pick up pins/archive changed in
-      // another window (one stat while the state file is unchanged).
-      const frame = (ids: string[]) => ({
-        type: "running",
-        runningSessionIds: ids,
-        sessionListVersion: getSessionListVersion(),
-        sessionUiStateRevision: getSessionUiStateRevision(),
-        externalSubagents: getRunningExternalSubagentsByParent(),
-      });
-      const nextUnsubscribe = subscribeRunningSessions((ids) => {
-        encode(frame(ids));
-      });
+      // it, letting connected sidebars refetch without waiting for focus. The UI
+      // revision also refreshes pins and archives changed in another window.
+      const publishRunning = (ids: string[]) => {
+        encode({
+          type: "running",
+          runningSessionIds: ids,
+          awaitingInputSessionIds: getAwaitingInputRpcSessionIds(),
+          sessionListVersion: getSessionListVersion(),
+          sessionUiStateRevision: getSessionUiStateRevision(),
+          externalSubagents: getRunningExternalSubagentsByParent(),
+        });
+      };
+      const nextUnsubscribe = subscribeRunningSessions(publishRunning);
       if (closed) nextUnsubscribe();
       else unsubscribe = nextUnsubscribe;
 
       // Initial snapshot so the client renders the correct state immediately.
       // (A duplicate frame here is harmless: the client just sets the same set.)
-      encode(frame(getRunningRpcSessionIds()));
+      publishRunning(getRunningRpcSessionIds());
 
       // Heartbeat to keep the connection alive through proxies/timeouts.
       if (!closed) heartbeat = setInterval(() => {

@@ -63,7 +63,7 @@ test("archived projects sit in a folded Archive group and need a restore before 
   assert.match(source, /onRestore=\{\(\) => restoreProject\(projectMenu\.root\)\}/);
   // The group sits after the project list and unfolds for a search.
   assert.match(source, /activeProjects\.map\(\(group\) => renderProjectGroup\(group\)\)\)\}\s*\{!projectsSectionFolded && archivedProjects\.length > 0 && \(\s*<ArchivedProjectsSection/);
-  assert.match(source, /const archiveShown = archiveExpanded \|\| Boolean\(trimmedSessionQuery\)/);
+  assert.match(source, /const archiveShown = archiveExpanded \|\| revealingMatches/);
   // Unfolding an archived project must not select it (that opens a composer there).
   assert.match(source, /if \(archived\) \{\s*setExpandedArchivedProjects\(\(prev\) => toggleId\(prev, group\.projectRoot\)\);\s*return;\s*\}/);
 });
@@ -167,7 +167,7 @@ test("Chats show five families at a time even when there are no projects", () =>
   // available when `activeProjects` is empty.
   assert.match(
     source,
-    /sidebar-chats-header[\s\S]*?\{!projectsSectionFolded && \(activeProjects\.length === 0 && !\(trimmedSessionQuery && archivedProjects\.length > 0\) \? \(/,
+    /sidebar-chats-header[\s\S]*?\{!projectsSectionFolded && \(activeProjects\.length === 0 && !\(revealingMatches && archivedProjects\.length > 0\) \? \(/,
   );
 });
 
@@ -175,7 +175,7 @@ test("Chats fold like a project and unfold back to the first five", () => {
   // Folding drops the extra pages so the next unfold starts at five again.
   assert.match(source, /const setChatsFolded = \(folded: boolean\) => \{\s*writeChatsCollapsed\(folded\);\s*if \(folded\) setChatSessionPages\(0\);/);
   // A search lists every match regardless of the fold.
-  assert.match(source, /const chatsFolded = !trimmedSessionQuery && chatsCollapsed/);
+  assert.match(source, /const chatsFolded = !revealingMatches && chatsCollapsed/);
   assert.match(source, /\{!chatsFolded && \(\s*<div className="sidebar-project-tree-children sidebar-chats-list">/);
   // The fold and the page count survive a reload.
   assert.match(source, /APP_PREF_KEYS\.collapsedChats/);
@@ -188,7 +188,7 @@ test("Projects section hydrates safely, folds archive, and still works when stor
   assert.match(source, /projectsSectionCollapsedMemory = collapsed;\s*if \(collapsed\) setPref\(/);
   assert.match(source, /const projectsSectionCollapsed = useSyncExternalStore\(\s*subscribeProjectsSectionCollapsed, readProjectsSectionCollapsed, serverProjectsSectionCollapsed/);
   assert.match(source, /const serverProjectsSectionCollapsed = \(\) => false/);
-  assert.match(source, /const projectsSectionFolded = !trimmedSessionQuery && projectsSectionCollapsed/);
+  assert.match(source, /const projectsSectionFolded = !revealingMatches && projectsSectionCollapsed/);
   assert.match(source, /aria-expanded=\{!projectsSectionFolded\}/);
   assert.match(source, /writeProjectsSectionCollapsed\(!projectsSectionCollapsed\)/);
   assert.match(source, /sidebar-project-tree-count">\(\{activeProjects\.length\}\)/);
@@ -223,7 +223,7 @@ test("the Chats header shows its menu and add buttons only on hover, like Projec
 test("chats can be pinned and archived, ordered by recency with no date groups", () => {
   // Pinned first, then recency; archived chats leave the list unless a search is running.
   assert.match(source, /orderChatFamilies\(allChatFamilies, pinnedChats\)/);
-  assert.match(source, /trimmedSessionQuery\s*\? orderedChatFamilies\s*: orderedChatFamilies\.filter\(\(family\) => !archivedChats\.has\(family\.root\.id\)\)/);
+  assert.match(source, /revealingMatches\s*\? orderedChatFamilies\s*: orderedChatFamilies\.filter\(\(family\) => !archivedChats\.has\(family\.root\.id\)\)/);
   // Rows already show their own relative time, so the list has no Today / This week headings.
   assert.doesNotMatch(source, /sidebar-chats-group-label|chatsToday|CHAT_GROUP_LABEL_KEYS/);
   // The +5 paging still runs over the whole order.
@@ -251,7 +251,7 @@ test("project sessions can be archived one by one (#200)", () => {
   assert.match(source, /archiveActions=\{sessionArchiveActions\(node\.session\.id\)\}/);
   assert.match(source, /archiveActions=\{sessionArchiveActions\(family\.root\.id\)\}/);
   // Archived roots leave the list for a per-project fold; a search lists them in place.
-  assert.match(source, /const archivedGroupTree = trimmedSessionQuery\s*\? \[\]\s*: fullGroupTree\.filter\(\(node\) => archivedSessions\.has\(node\.session\.id\)\)/);
+  assert.match(source, /const archivedGroupTree = revealingMatches\s*\? \[\]\s*: fullGroupTree\.filter\(\(node\) => archivedSessions\.has\(node\.session\.id\)\)/);
   assert.match(source, /trimmedSessionQuery \|\| !archivedSessions\.has\(family\.root\.id\)/);
   assert.match(source, /setProjectsShowingArchived\(\(current\) => toggleId\(current, group\.projectRoot\)\)/);
 });
@@ -384,7 +384,7 @@ test("Projects pane chooses between grouped and chronological views", () => {
   assert.match(source, /setPref\(APP_PREF_KEYS\.projectViewMode, mode\)/);
   assert.match(
     source,
-    /projectViewMode === "timeline"\s*\? renderTimeline\(\)\s*: activeProjects\.map\(\(group\) => renderProjectGroup\(group\)\)/,
+    /projectViewMode === "timeline" && !filteringActivity\s*\? renderTimeline\(\)\s*: activeProjects\.map\(\(group\) => renderProjectGroup\(group\)\)/,
   );
 });
 

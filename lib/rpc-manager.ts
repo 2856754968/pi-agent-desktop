@@ -2988,7 +2988,9 @@ export class AgentSessionWrapper {
       method: "custom",
       lines,
     } as ExtensionUiRequest as AgentEvent;
+    const isNewRequest = !this.pendingUiRequests.has(id);
     this.pendingUiRequests.set(id, event);
+    if (isNewRequest) notifyRunningChange();
     this.emit(event);
   }
 
@@ -2997,7 +2999,7 @@ export class AgentSessionWrapper {
     if (!custom || custom.settled) return;
     custom.settled = true;
     this.activeCustomUis.delete(id);
-    this.pendingUiRequests.delete(id);
+    if (this.pendingUiRequests.delete(id)) notifyRunningChange();
     try {
       custom.component.dispose?.();
     } catch {
@@ -3144,6 +3146,7 @@ export class AgentSessionWrapper {
         abortSignal.removeEventListener("abort", onAbort);
         this.pendingUiRequests.delete(id);
         this.pendingUiResponses.delete(id);
+        notifyRunningChange();
         this.emit({ type: "extension_ui_closed", id });
       };
       const settle = (value: T) => {
@@ -3170,6 +3173,7 @@ export class AgentSessionWrapper {
         resolve: (response) => settle(parseResponse(response)),
         cancel: () => settle(defaultValue),
       });
+      notifyRunningChange();
       this.emit(fullRequest as AgentEvent);
       this.notifyAttentionNeeded(request);
     });
@@ -4016,8 +4020,7 @@ export function subscribeRunningSessions(listener: (ids: string[]) => void): () 
 let lastRunningSnapshot = "";
 
 /**
- * Recompute the running-session-id set and, if it changed since the last
- * notification, broadcast it to subscribers.
+ * Broadcast changes to running sessions, pending input, or the session list.
  */
 export function notifyRunningChange(): void {
   const listeners = getRunningListeners();
@@ -4032,6 +4035,7 @@ export function notifyRunningChange(): void {
   // must reach every window even when the running id set stays unchanged.
   const snapshot = JSON.stringify({
     ids: [...ids].sort(), version: getSessionListVersion(),
+    awaitingInputSessionIds: getAwaitingInputRpcSessionIds().sort(),
     externalSubagents: getRunningExternalSubagentsByParent(),
   });
   if (snapshot === lastRunningSnapshot) return;

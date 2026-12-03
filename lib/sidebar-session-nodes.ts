@@ -29,7 +29,7 @@ export function sessionRowTitle(session: SessionInfo): string {
   return session.name || firstMessage.slice(0, 50) || session.id.slice(0, 12);
 }
 
-export function buildSessionTree(sessions: SessionInfo[]): SessionTreeNode[] {
+export function buildSessionTree(sessions: SessionInfo[], visibleIds?: ReadonlySet<string>): SessionTreeNode[] {
   const byId = new Map<string, SessionTreeNode>();
   for (const s of sessions) {
     byId.set(s.id, { session: s, children: [] });
@@ -82,5 +82,11 @@ export function buildSessionTree(sessions: SessionInfo[]): SessionTreeNode[] {
     return newest;
   };
   sort(roots);
-  return roots;
+  if (!visibleIds) return roots;
+
+  // A filter should preserve the order established by the whole family.
+  const visibleNodes = (nodes: SessionTreeNode[]): SessionTreeNode[] => nodes
+    .filter(node => visibleIds.has(node.session.id))
+    .map(node => ({ session: node.session, children: visibleNodes(node.children) }));
+  return visibleNodes(roots);
 }
