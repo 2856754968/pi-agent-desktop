@@ -34,11 +34,17 @@ export const PROJECT_NAMES_MAX_BYTES = 256 * 1024;
  * against a marker set after an earlier read, so old ones are cheap to lose.
  */
 export const MAX_READ_AT_ENTRIES = 2000;
+/** Most projects `archivedProjects` holds (fork). */
+export const MAX_ARCHIVED_PROJECTS = 1000;
+/** Most UTF-8 bytes `archivedProjects` takes as JSON: a key and its root may each be 4096 characters. */
+export const ARCHIVED_PROJECTS_MAX_BYTES = 512 * 1024;
 
 /** Epoch ms, keyed by the FAMILY ROOT session id. */
 export interface SessionUiFamilyState { pinnedAt?: number; archivedAt?: number }
 /** Keyed by projectKey (`workspaceKeyOf`). */
 export interface SessionUiProjectState { pinnedAt: number; root: string }
+/** Fork: a project moved to the sidebar's Archive group, keyed by projectKey. */
+export interface SessionUiArchivedProjectState { archivedAt: number; root: string }
 export interface SessionUiState {
   version: 1;
   /** Monotonic, bumped by the server on every changing write. */
@@ -65,6 +71,11 @@ export interface SessionUiState {
    * set before it, in every browser. Absent while empty.
    */
   readAt?: Record<string, number>;
+  /**
+   * Fork: projects in the sidebar's Archive group (`lib/archived-projects.ts`).
+   * Independent of pins and of the sessions' own flags. Absent while empty.
+   */
+  archivedProjects?: Record<string, SessionUiArchivedProjectState>;
 }
 /** Where a moved project goes, next to its anchor. */
 export type ProjectMovePosition = "before" | "after";
@@ -88,7 +99,9 @@ export type SessionUiStateRequest =
   /** A project's display name; null (or an empty name) removes it, and the folder name shows again. */
   | { action: "rename-project"; projectKey: string; name: string | null }
   /** Someone looking at a page has seen these sessions: their `readAt` becomes the time of the request. */
-  | { action: "read"; ids: string[] };
+  | { action: "read"; ids: string[] }
+  /** Fork: moves a project to the sidebar's Archive group, or back. */
+  | { action: "archive-project"; projectKey: string; root: string; archived: boolean };
 
 export interface SessionUiStateResponse { state: SessionUiState }
 
@@ -192,6 +205,19 @@ function namesFit(count: number, bytes: number): boolean {
   return count <= MAX_PROJECT_NAMES && bytes <= PROJECT_NAMES_MAX_BYTES;
 }
 
+/** What one archived project adds to `archivedProjects` as JSON, with room for its fields and a comma. */
+function archivedProjectEntryBytes(key: string, entry: SessionUiArchivedProjectState): number {
+  return utf8.encode(JSON.stringify(key)).length + utf8.encode(JSON.stringify(entry)).length + 2;
+}
+
+function archivedProjectsFit(archived: Record<string, SessionUiArchivedProjectState>): boolean {
+  const entries = Object.entries(archived);
+  if (entries.length > MAX_ARCHIVED_PROJECTS) return false;
+  let bytes = 1;
+  for (const [key, entry] of entries) bytes += archivedProjectEntryBytes(key, entry);
+  return bytes <= ARCHIVED_PROJECTS_MAX_BYTES;
+}
+
 export function emptySessionUiState(): SessionUiState {
   return { version: SESSION_UI_STATE_VERSION, revision: 0, sessions: {}, projects: {} };
 }
@@ -202,6 +228,11 @@ function normalizeFamily(value: unknown): SessionUiFamilyState | null {
   if (isTimestamp(value.pinnedAt)) family.pinnedAt = value.pinnedAt;
   if (isTimestamp(value.archivedAt)) family.archivedAt = value.archivedAt;
   return family.pinnedAt === undefined && family.archivedAt === undefined ? null : family;
+}
+
+function normalizeArchivedProject(value: unknown): SessionUiArchivedProjectState | null {
+  if (!isPlainObject(value) || !isTimestamp(value.archivedAt) || !isProjectString(value.root)) return null;
+  return { archivedAt: value.archivedAt, root: value.root };
 }
 
 function normalizeProject(value: unknown): SessionUiProjectState | null {
@@ -266,6 +297,23 @@ export function normalizeSessionUiState(value: unknown): SessionUiState | null {
     }
     const capped = capReadAt(reads);
     if (Object.keys(capped).length > 0) state.readAt = capped;
+  }
+  // Fork. Like the names: anything but an object reads as none, and the first
+  // ones that fit both limits are kept.
+  if (isPlainObject(value.archivedProjects)) {
+    const archived: Record<string, SessionUiArchivedProjectState> = {};
+    let count = 0;
+    let bytes = 1;
+    for (const [key, entry] of Object.entries(value.archivedProjects)) {
+      const project = normalizeArchivedProject(entry);
+      if (!isProjectString(key) || !project) continue;
+      const size = archivedProjectEntryBytes(key, project);
+      if (count + 1 > MAX_ARCHIVED_PROJECTS || bytes + size > ARCHIVED_PROJECTS_MAX_BYTES) continue;
+      archived[key] = project;
+      count++;
+      bytes += size;
+    }
+    if (count > 0) state.archivedProjects = archived;
   }
   return state;
 }
@@ -403,8 +451,18 @@ export function parseSessionUiStateRequest(body: unknown): ParseResult {
       if (!ids.ok) return ids;
       return { ok: true, request: { action: "read", ids: ids.ids } };
     }
+    case "archive-project": {
+      if (!isProjectString(body.projectKey)) {
+        return { ok: false, error: `projectKey must be a non-empty string of at most ${MAX_PROJECT_STRING_LENGTH} characters` };
+      }
+      if (!isProjectString(body.root)) {
+        return { ok: false, error: `root must be a non-empty string of at most ${MAX_PROJECT_STRING_LENGTH} characters` };
+      }
+      if (typeof body.archived !== "boolean") return { ok: false, error: "archived must be a boolean" };
+      return { ok: true, request: { action: "archive-project", projectKey: body.projectKey, root: body.root, archived: body.archived } };
+    }
     default:
-      return { ok: false, error: "action must be \"set\", \"restore\", \"pin-project\", \"add-projects\", \"move-project\", \"rename-project\" or \"read\"" };
+      return { ok: false, error: "action must be \"set\", \"restore\", \"pin-project\", \"add-projects\", \"move-project\", \"rename-project\", \"read\", or \"archive-project\"" };
   }
 }
 
@@ -462,6 +520,11 @@ function copyState(state: SessionUiState): SessionUiState {
   if (state.projectOrder) copy.projectOrder = [...state.projectOrder];
   if (state.projectNames) copy.projectNames = { ...state.projectNames };
   if (state.readAt) copy.readAt = { ...state.readAt };
+  if (state.archivedProjects) {
+    const archived: Record<string, SessionUiArchivedProjectState> = {};
+    for (const [key, entry] of Object.entries(state.archivedProjects)) archived[key] = { ...entry };
+    copy.archivedProjects = archived;
+  }
   return copy;
 }
 
@@ -662,6 +725,25 @@ export function applySessionUiStateRequest(
         changed = true;
       }
       if (changed) next.readAt = capReadAt(reads);
+      break;
+    }
+    case "archive-project": {
+      const { projectKey, root } = request;
+      const archived = { ...next.archivedProjects };
+      const previous = hasOwn(archived, projectKey) ? archived[projectKey] : undefined;
+      if (request.archived) {
+        // Archiving an archived project keeps its time; a new root is stored.
+        if (previous?.root === root) break;
+        archived[projectKey] = { archivedAt: previous?.archivedAt ?? now, root };
+        // A project that does not fit is not archived: none is pushed out.
+        if (!archivedProjectsFit(archived)) break;
+      } else {
+        if (!previous) break;
+        delete archived[projectKey];
+      }
+      if (Object.keys(archived).length === 0) delete next.archivedProjects;
+      else next.archivedProjects = archived;
+      changed = true;
       break;
     }
   }
