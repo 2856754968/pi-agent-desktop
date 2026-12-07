@@ -1,5 +1,6 @@
 "use client";
 
+import type { Element as HastElement, Root } from "hast";
 import { createContext, memo, useContext, useEffect, useMemo, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { type Components, type ExtraProps } from "react-markdown";
 import { useStreamingMarkdownText } from "@/hooks/useStreamingMarkdown";
@@ -105,6 +106,38 @@ function MathDisplay({ source, children }: { source: string; children: ReactNode
   );
 }
 
+function markdownDirectionPlugin() {
+  return (tree: Root): void => {
+    const visit = (parent: Root | HastElement): void => {
+      for (const child of parent.children) {
+        if (child.type !== "element") continue;
+        const { tagName, properties } = child;
+        if (tagName === "span" && Array.isArray(properties.className) && properties.className.includes("katex")) {
+          properties.dir = "ltr";
+          continue;
+        }
+        visit(child);
+        if (properties.dir != null) continue;
+        if (tagName === "ol" || tagName === "ul" || tagName === "blockquote" || tagName === "table") {
+          properties.dir = "auto";
+        } else if (isBareUrlLink(child)) {
+          properties.dir = "ltr";
+        }
+      }
+    };
+    visit(tree);
+  };
+}
+
+function isBareUrlLink({ tagName, children }: HastElement): boolean {
+  if (tagName !== "a" || children.length !== 1) return false;
+  const label = children[0];
+  return label.type === "text" && /^(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+$/i.test(label.value);
+}
+
+const markdownBidiRehypePlugins = [...(markdownRehypePlugins ?? []), markdownDirectionPlugin];
+const markdownBidiDocumentRehypePlugins = [...(markdownDocumentRehypePlugins ?? []), markdownDirectionPlugin];
+
 function MarkdownInlineCode({
   cwd,
   onOpenFile,
@@ -119,6 +152,7 @@ function MarkdownInlineCode({
   return (
     <code
       className="markdown-inline-code"
+      dir="ltr"
       {...props}
       onContextMenu={onOpenFile ? (event) => {
         const filePath = inlineCodeFilePath(String(children), cwd);
@@ -319,10 +353,10 @@ function buildComponents(
       if (typeof source === "string") return <MathDisplay source={source}>{children}</MathDisplay>;
       return <div {...props}>{children}</div>;
     },
-    table({ children }) {
+    table({ children, dir }) {
       return (
-        <div className="markdown-table-wrap">
-          <table>{children}</table>
+        <div className="markdown-table-frame" dir={dir}><div className="markdown-table-wrap">
+          <table>{children}</table></div>
         </div>
       );
     },
@@ -351,7 +385,7 @@ export const MarkdownBody = memo(function MarkdownBody({ children, className, is
     <StreamingMarkdown
       isStreaming={isStreaming}
       remarkPlugins={keepTextLayout ? markdownTextLayoutRemarkPlugins : keepLineBreaks ? markdownUserRemarkPlugins : markdownRemarkPlugins}
-      rehypePlugins={onNavigateLink ? markdownDocumentRehypePlugins : markdownRehypePlugins}
+      rehypePlugins={onNavigateLink ? markdownBidiDocumentRehypePlugins : markdownBidiRehypePlugins}
       urlTransform={onOpenFile ? markdownUrlTransform : onNavigateLink ? markdownAppUrlTransform : undefined}
       components={components}
     >
@@ -360,7 +394,7 @@ export const MarkdownBody = memo(function MarkdownBody({ children, className, is
   ), [normalizedMarkdown, components, onOpenFile, onNavigateLink, keepLineBreaks, keepTextLayout, isStreaming]);
 
   return (
-    <div className={["markdown-body", className].filter(Boolean).join(" ")}>
+    <div className={["markdown-body markdown-bidi", className].filter(Boolean).join(" ")}>
       {body}
     </div>
   );

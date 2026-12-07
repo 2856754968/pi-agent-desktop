@@ -4,6 +4,8 @@ import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, use
 import { LongLivedUiTab } from "./LongLivedUiTab";
 import { LONG_LIVED_UI_TAB_PREFIX, type LongLivedUiFeed, type LongLivedUiTab as LongLivedUiTabInfo } from "@/lib/long-lived-ui-feed";
 import { dropFileDrafts, endFileDraft, hasUnsavedFileDraft, moveFileDrafts } from "@/lib/file-drafts";
+import { missingCwdFromBody } from "@/lib/missing-cwd";
+import { forgetRequestedCwd } from "@/lib/forget-requested-cwd";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
@@ -966,6 +968,7 @@ export function AppShell() {
     if (!requestedCwd) return;
 
     const controller = new AbortController();
+    let missing = false;
     setInitialCwdStatus("validating");
     setInitialCwdError(null);
 
@@ -982,6 +985,7 @@ export function AppShell() {
           workspaceKind?: SessionWorkspaceKind;
         };
         if (!response.ok || !data.cwd) {
+          missing = missingCwdFromBody(data) !== null;
           throw new Error(data.error ?? `HTTP ${response.status}`);
         }
 
@@ -1003,6 +1007,7 @@ export function AppShell() {
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
+        if (missing) forgetRequestedCwd(requestedCwd, router);
         setInitialCwdError(error instanceof Error ? error.message : String(error));
         setInitialCwdStatus("error");
       });

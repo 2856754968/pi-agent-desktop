@@ -51,8 +51,8 @@ test("preserves title newlines like pi's TUI and keeps long titles from hiding t
 
 test("resets collapse state when a new extension request arrives", () => {
   assert.match(source, /<ExtensionDialog key=\{extensionDialog.id\}/);
-  assert.match(source, /<ExtensionCustomPanel key=\{extensionCustomUi.id\}/);
-  assert.match(customSource, /if \(!collapsed\) inputRef.current\?\.focus\(\);\s*}, \[collapsed\]\)/);
+  assert.match(source, /<ExtensionCustomPanel\s+key=\{extensionCustomUi.id\}/);
+  assert.match(customSource, /if \(!collapsed && !card\) inputRef.current\?\.focus\(\);\s*}, \[card, collapsed\]\)/);
 });
 
 test("MCP OAuth input exposes the authorization URL as a one-click action", () => {
@@ -69,7 +69,7 @@ test("shows how many extension requests wait behind the one on screen", () => {
   const waitingSource = source.slice(source.indexOf("function ExtensionWaitingCount"), source.indexOf("function ExtensionDialog("));
 
   assert.match(source, /<ExtensionDialog key=\{extensionDialog.id\} request=\{extensionDialog\} waitingCount=\{waitingExtensionDialogCount\}/);
-  assert.match(source, /<ExtensionCustomPanel key=\{extensionCustomUi.id\} request=\{extensionCustomUi\} waitingCount=\{waitingExtensionCustomUiCount\}/);
+  assert.match(source, /<ExtensionCustomPanel\s+key=\{extensionCustomUi.id\}\s+request=\{extensionCustomUi\}\s+waitingCount=\{waitingExtensionCustomUiCount\}/);
   assert.match(waitingSource, /if \(count <= 0\) return null;[\s\S]*?t\("chat\.extensionMoreWaiting", \{ count \}\)/);
   assert.match(expandedHeader, /chat\.extensionRequest"\)\}<\/span>\s+<ExtensionWaitingCount count=\{waitingCount\} \/>\s+\{countdown\}/);
   assert.match(collapsedButton, /<ExtensionWaitingCount count=\{waitingCount\} \/>\s+\{countdown\}/);

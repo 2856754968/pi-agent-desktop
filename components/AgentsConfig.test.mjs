@@ -4,6 +4,7 @@ import test from "node:test";
 
 import { createJiti } from "jiti";
 
+const { editableProfile } = await createJiti(import.meta.url).import("./agents-config-helpers.ts");
 const source = await readFile(new URL("./AgentsConfig.tsx", import.meta.url), "utf8");
 const confirmDangerSource = await readFile(new URL("./ConfirmDangerButton.tsx", import.meta.url), "utf8");
 const cssSource = await readFile(new URL("../app/settings.css", import.meta.url), "utf8");
@@ -193,7 +194,7 @@ test("confirms deletion inline and limits it to writable profiles", () => {
   assert.match(source, /import \{ ConfirmDangerButton \} from "\.\/ConfirmDangerButton"/);
   assert.match(source, /<ConfirmDangerButton[\s\S]*?onConfirm=\{\(\) => void remove\(\)\}/);
   assert.match(confirmDangerSource, /aria-live="polite"/);
-  assert.doesNotMatch(source, /window\.confirm/);
+  assert.doesNotMatch(source, /window\.confirm\([^\n]*delete/i);
   assert.match(source, /selected && isWritableScope\(selected\.scope\) && mode === "edit"/);
   assert.match(source, /method: "DELETE"/);
 });

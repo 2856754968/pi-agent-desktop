@@ -6,6 +6,8 @@ import { FONT_INIT_SCRIPT } from "@/lib/font-preferences";
 import "katex/dist/katex.min.css";
 import "./globals.css";
 import "./settings.css";
+import "./system-panels.css";
+import "./session-info.css";
 // Fork-local restyle layer — must come after the upstream stylesheets so its
 // equal-specificity rules win the cascade. See app/native-theme.css.
 import "./native-theme.css";
