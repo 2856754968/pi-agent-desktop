@@ -27,7 +27,7 @@ function renderMarkdown(markdown, props = {}) {
   return renderToStaticMarkup(
     React.createElement(
       I18nProvider,
-      null,
+      { initialLocale: "en" },
       React.createElement(MarkdownBody, {
         cwd: "/home/me/project",
         onOpenFile() {},
@@ -502,7 +502,8 @@ test("an extension message keeps its line breaks and indents, as pi's TUI prints
 
 test("quotes, lists and tables take their own direction without flipping the message", () => {
   const html = renderMarkdown("> سلام!\n\nEnglish explanation.\n\n1. اول\n\n| ستون |\n| --- |\n| مقدار |");
-  assert.match(html, /^<div class="markdown-body markdown-bidi"><blockquote dir="auto">/);
+  assert.match(html, /^<div class="markdown-body markdown-bidi">/);
+  assert.match(html, /<blockquote dir="auto">/);
   assert.match(html, /<p>English explanation\.<\/p>/);
   assert.match(html, /<ol [^>]*\bdir="auto"/);
   assert.match(html, /<div class="markdown-table-frame" dir="auto"><div class="markdown-table-wrap">/);

@@ -32,7 +32,7 @@ const FileViewer = dynamic(() => import("./FileViewer").then((m) => m.FileViewer
 const FileExplorer = dynamic(() => import("./FileExplorer").then((m) => m.FileExplorer), { ssr: false });
 const TasksView = dynamic(() => import("./tasks/TasksView").then((m) => m.TasksView), { ssr: false });
 const ScheduledView = dynamic(() => import("./scheduled/ScheduledView").then((m) => m.ScheduledView), { ssr: false });
-import { dropDeletedFileTabs, movedFilePath, openFileTab, retargetFileTabId, retargetFileTabs, saveFileViewerState } from "./file-tab-state";
+import { updateKeptFileTabIds, dropDeletedFileTabs, movedFilePath, openFileTab, retargetFileTabId, retargetFileTabs, saveFileViewerState } from "./file-tab-state";
 import { SettingsPanel } from "./SettingsPanel";
 import { keepDocumentTitle } from "@/lib/document-title";
 import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDialog";
@@ -761,6 +761,10 @@ export function AppShell() {
   const lastLongLivedTabId = longLivedTabs.at(-1)?.id ?? null;
   const [fileTabs, setFileTabs] = useState<Tab[]>([]);
   const [activeFileTabId, setActiveFileTabId] = useState<string | null>(null);
+  const [recentFileTabIds, setRecentFileTabIds] = useState<string[]>([]);
+  useEffect(() => {
+    setRecentFileTabIds(previous => updateKeptFileTabIds(previous, fileTabs, activeFileTabId));
+  }, [fileTabs, activeFileTabId]);
   const [terminalTabs, setTerminalTabs] = useState<TerminalTab[]>([]);
   const [terminalsRestored, setTerminalsRestored] = useState(false);
   const [artifactTabs, setArtifactTabs] = useState<ArtifactTab[]>([]);
@@ -1886,9 +1890,10 @@ export function AppShell() {
     setActiveFileTabId((cur) => {
       if (cur !== tabId) return cur;
       const remaining = fileTabs.filter((t) => t.id !== tabId);
-      return remaining.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? artifactTabs.at(-1)?.id ?? lastLongLivedTabId;
+      const recent = recentFileTabIds.find(id => remaining.some(tab => tab.id === id));
+      return recent ?? remaining.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? artifactTabs.at(-1)?.id ?? lastLongLivedTabId;
     });
-  }, [fileTabs, terminalTabs, artifactTabs, visibleSideTabs, lastLongLivedTabId, longLivedUiFeed, translate]);
+  }, [fileTabs, recentFileTabIds, terminalTabs, artifactTabs, visibleSideTabs, lastLongLivedTabId, longLivedUiFeed, translate]);
 
   const handleFileEntryMoved = useCallback((from: string, to: string) => {
     moveFileDrafts((filePath) => movedFilePath(filePath, from, to));

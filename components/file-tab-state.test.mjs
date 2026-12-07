@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { dropDeletedFileTabs, openFileTab, retargetFileTabId, retargetFileTabs, saveFileViewerState } from "./file-tab-state.ts";
+import { MAX_KEPT_FILE_TABS, updateKeptFileTabIds, dropDeletedFileTabs, openFileTab, retargetFileTabId, retargetFileTabs, saveFileViewerState } from "./file-tab-state.ts";
 
 const tabA = {
   id: "file:/repo/a.ts",

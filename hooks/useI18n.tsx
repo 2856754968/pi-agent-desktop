@@ -37,8 +37,8 @@ function readInitialLocale(): Locale {
  * @param props React 子节点
  * @returns 包含语言上下文的 React 节点
  */
-export function I18nProvider({ children }: { children: React.ReactNode }) {
-  const [savedLocale, setLocaleState] = useState<Locale | null>(null);
+export function I18nProvider({ children, initialLocale }: { children: React.ReactNode; initialLocale?: Locale }) {
+  const [savedLocale, setLocaleState] = useState<Locale | null>(initialLocale ?? null);
   const locale = savedLocale ?? defaultLocale;
   const supportedLocales = useMemo(
     () => getSupportedLocales().map((id) => getLocalePlugin(id)).filter((plugin): plugin is LocalePlugin => Boolean(plugin)),

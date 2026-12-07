@@ -1,8 +1,81 @@
 import type { AgentMessage, SessionInfo } from "./types";
 
-// The visible token contains the session name, not its id. Quoted names keep
-// spaces intact, e.g. #"Design review".
+// Composer links carry an explicit session id. Legacy #mentions use the picked
+// target or an explicitly quoted session name, e.g. #"Design review".
 export const SESSION_REFERENCE_TAG = "session-reference";
+export const SESSION_REFERENCE_TOKEN_RE =
+  /\[([^\]\r\n]*)\]\(#session:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\)/g;
+
+export interface SessionReference {
+  start: number;
+  end: number;
+  title: string;
+  id: string;
+  /** Inside code or escaped: must be left as text. */
+  protected: boolean;
+}
+
+/** The range of the text that Markdown treats as code: fenced blocks, lines
+ *  indented 4 spaces or a tab, and inline backtick spans. */
+function codeRanges(text: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  let fence: { char: string; length: number; start: number } | undefined;
+  let offset = 0;
+  for (const line of text.split("\n")) {
+    if (!fence && /^(?: {4}|\t)/.test(line)) {
+      ranges.push([offset, offset + line.length]);
+    }
+    const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (match) {
+      if (!fence && (match[1][0] !== "`" || !match[2].includes("`"))) {
+        fence = { char: match[1][0], length: match[1].length, start: offset };
+      } else if (fence && match[1][0] === fence.char && match[1].length >= fence.length && !match[2].trim()) {
+        ranges.push([fence.start, offset + line.length]);
+        fence = undefined;
+      }
+    }
+    offset += line.length + 1;
+  }
+  if (fence) ranges.push([fence.start, text.length]);
+
+  const ticks = /`+/g;
+  for (let open = ticks.exec(text); open; open = ticks.exec(text)) {
+    if (ranges.some(([a, b]) => open.index >= a && open.index < b)) continue;
+    const closeTicks = /`+/g;
+    closeTicks.lastIndex = ticks.lastIndex;
+    for (let close = closeTicks.exec(text); close; close = closeTicks.exec(text)) {
+      if (ranges.some(([a, b]) => close.index >= a && close.index < b)) break;
+      if (close[0].length !== open[0].length) continue;
+      ranges.push([open.index, closeTicks.lastIndex]);
+      ticks.lastIndex = closeTicks.lastIndex;
+      break;
+    }
+  }
+  return ranges;
+}
+
+export function findSessionReferences(text: string): SessionReference[] {
+  if (!text.includes("](#session:")) return [];
+  const ranges = codeRanges(text);
+  const isProtected = (start: number) => ranges.some(([a, b]) => start >= a && start < b);
+  const isEscaped = (start: number) => {
+    let count = 0;
+    while (start > 0 && text[--start] === "\\") count++;
+    return count % 2 === 1;
+  };
+  const references: SessionReference[] = [];
+  for (const match of text.matchAll(SESSION_REFERENCE_TOKEN_RE)) {
+    references.push({
+      start: match.index,
+      end: match.index + match[0].length,
+      title: match[1],
+      id: match[2],
+      protected: isProtected(match.index) || isEscaped(match.index),
+    });
+  }
+  return references;
+}
+
 export const SESSION_REFERENCE_PATTERN = /#(?:"([^"\n]*)"|([^\s]+))/g;
 export const MAX_SESSION_REFERENCE_CHARS = 120_000;
 
@@ -85,11 +158,21 @@ export async function resolveSessionReferences(
   selectedTargets: ReadonlyMap<string, string>,
   fetchImpl: typeof fetch = fetch,
 ): Promise<string> {
-  const labels = extractSessionReferenceLabels(message);
-  if (labels.length === 0) return message;
+  const links = findSessionReferences(message);
+  // Link titles can contain legacy #mentions. Only resolve labels outside the links.
+  let start = 0;
+  const gaps = links.map(link => {
+    const gap = message.slice(start, link.start);
+    start = link.end;
+    return gap;
+  });
+  gaps.push(message.slice(start));
+  const labelText = gaps.join("\n");
+  const labels = extractSessionReferenceLabels(labelText);
+  if (labels.length === 0 && links.length === 0) return message;
 
   const quotedLabels = new Set<string>();
-  for (const match of message.matchAll(SESSION_REFERENCE_PATTERN)) {
+  for (const match of labelText.matchAll(SESSION_REFERENCE_PATTERN)) {
     if (match[1] !== undefined) quotedLabels.add(match[1]);
   }
 
@@ -116,7 +199,8 @@ export async function resolveSessionReferences(
   const targetIds = labels
     .map((label) => selectedTargets.get(label) ?? fallbackTargets.get(label))
     .filter((id): id is string => Boolean(id));
-  const references = await Promise.all(targetIds.map(async (id) => {
+  const ids = new Set([...targetIds, ...links.filter(link => !link.protected).map(link => link.id)]);
+  const references = await Promise.all(Array.from(ids, async (id) => {
     try {
       const response = await fetchImpl(`/api/sessions/${encodeURIComponent(id)}/reference`);
       if (!response.ok) return [id, ""] as const;
@@ -127,7 +211,7 @@ export async function resolveSessionReferences(
     }
   }));
   const byId = new Map(references);
-  return message.replace(SESSION_REFERENCE_PATTERN, (token, quotedLabel: string | undefined, plainLabel: string | undefined) => {
+  const expandLabels = (text: string) => text.replace(SESSION_REFERENCE_PATTERN, (token, quotedLabel: string | undefined, plainLabel: string | undefined) => {
     const label = quotedLabel ?? plainLabel;
     if (!label) return token;
     // Bare tokens expand only when the user confirmed the target via the
@@ -136,4 +220,11 @@ export async function resolveSessionReferences(
     const id = selectedTargets.get(label) ?? fallbackTargets.get(label);
     return id ? (byId.get(id) || token) : token;
   });
+  let result = "";
+  for (const [index, link] of links.entries()) {
+    result += expandLabels(gaps[index]);
+    const token = message.slice(link.start, link.end);
+    result += link.protected ? token : byId.get(link.id) || token;
+  }
+  return result + expandLabels(gaps[gaps.length - 1]);
 }

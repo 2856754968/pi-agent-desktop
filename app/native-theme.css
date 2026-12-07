@@ -5392,7 +5392,7 @@ html.dark {
      resolve against that shrink-to-fit wrapper and collapse short bubbles. */
   max-width: none;
   padding: 7px 12px;
-  border: none;
+  border: 1px solid var(--user-border, rgba(59,130,246,0.2));
   border-radius: var(--radius-lg);
   background: var(--user-bg);
   color: var(--text);
