@@ -444,6 +444,11 @@ export async function POST(
         // stream and request this process serves until the disk catches up.
         // `wx` refuses whatever appeared there since, a link included.
         if (conflictSet.has(uploadPath)) {
+          const key = fileKey(destination);
+          if (key && written.has(key)) {
+            throw Object.assign(new Error("Already exists"), { code: "EEXIST" });
+          }
+          await replaceUploadFile(destination, bytes);
         } else {
           await fs.promises.writeFile(destination, bytes, { flag: "wx" });
         }
