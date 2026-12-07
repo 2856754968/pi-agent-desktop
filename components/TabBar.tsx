@@ -11,7 +11,7 @@ export interface Tab {
   label: string;
   filePath: string;
   /** "side": a side chat opened beside the main chat (C1). */
-  kind?: "terminal" | "artifact" | "side";
+  kind?: "extension" | "terminal" | "artifact" | "side";
   closing?: boolean;
   sourceSessionId?: string | null;
   initialDisplayMode?: FileViewerDisplayMode;

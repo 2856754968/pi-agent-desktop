@@ -1,11 +1,13 @@
 "use client";
+import { CustomUiKeyInput } from "./CustomUiKeyInput";
+import { createLongLivedUiFeed, type LongLivedUiFeed } from "@/lib/long-lived-ui-feed";
+import { PluginUiCard, showsPluginUiCard } from "./PluginUiCard";
 import { registerAbortHandler } from "@/hooks/useKeyboardShortcuts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { UnavailableWorkspaceNotice } from "@/lib/workspace-availability";
 import type { AgentMessage, AssistantContentBlock, AssistantMessage, BashExecutionMessage, BlockingExtensionUiRequest, ExtensionUiRequest, LeafChangeOptions, SessionInfo, SessionTreeNode, SessionWorkspaceKind, ToolResultMessage } from "@/lib/types";
 import { normalizeCustomPanelLines } from "@/lib/ansi";
-import { asBracketedPaste, toTerminalKeyData } from "@/lib/terminal-input";
 import { isHiddenRelation, SIDE_BOUNDARY_MESSAGE_TYPE } from "@/lib/session-family";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
 import { countToolCallBlocks, getAssistantErrorMessage, getDisplayableAssistantBlocks, hasAssistantAnswer, isAssistantTruncated, isMessageGroupAnchor, splitFinalAssistantBlocks } from "@/lib/message-display";
@@ -55,6 +57,8 @@ import { useChatAccess } from "@/hooks/useChatAccess";
 import { ChatShellPrompt } from "./ChatShellPrompt";
 import { lastTurnHitChatShellBlock } from "@/lib/chat-shell-block";
 import { assignMessageKeys, createMessageKeyTracker } from "@/lib/message-keys";
+import { WebCardContext, type WebCardContextValue } from "@/components/web-card-context";
+import { useWebCards } from "@/hooks/useWebCards";
 
 interface Props {
   session: SessionInfo | null;
@@ -85,6 +89,11 @@ interface Props {
     loader: ((kind: "system" | "tools" | "mcp") => Promise<void>) | null,
   ) => void;
   onSessionStatsChange?: (stats: SessionStatsInfo | null) => void;
+  /**
+   * The main chat's long-lived custom UIs (a game a command opened), for the right panel's tabs;
+   * null once this chat unmounts. A panel chat keeps its own in the floating extension panel.
+   */
+  onLongLivedUiFeed?: (feed: LongLivedUiFeed | null) => void;
   onSessionStatsPanelOpen?: () => void;
   /** Opens Settings on a section: a bare `/mcp` that pi's built-in MCP extension owns opens Settings › MCP. */
   onOpenSettings?: (section: SettingsSection) => void;
@@ -300,7 +309,7 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, defaultExpanded = fa
   );
 }
 
-export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, runningSubagentCount, newSessionCwd, newSessionDraftKey, onAgentEnd, onSessionEnded, onAttentionNeeded, onSessionCreated, onSessionForked, modelsRefreshKey, workspaceUnavailable, onRecheckWorkspace, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onOpenSettings, onOpenModelsConfig, onContextUsageChange, onOpenFile, onOpenSession, panel = false, onSideSession, onSelectProject, projectOptions, onProjectChange, onProjectFilesImported, quoteSelectionEnabled = true, conversationNavigatorEnabled = true, initialPrompt, onInitialPromptConsumed, soundEnabled = true, playDoneSound = () => {}, unlockAudio }: Props) {
+export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, runningSubagentCount, newSessionCwd, newSessionDraftKey, onAgentEnd, onSessionEnded, onAttentionNeeded, onSessionCreated, onSessionForked, modelsRefreshKey, workspaceUnavailable, onRecheckWorkspace, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onOpenSettings, onOpenModelsConfig, onContextUsageChange, onOpenFile, onOpenSession, panel = false, onSideSession, onLongLivedUiFeed, onSelectProject, projectOptions, onProjectChange, onProjectFilesImported, quoteSelectionEnabled = true, conversationNavigatorEnabled = true, initialPrompt, onInitialPromptConsumed, soundEnabled = true, playDoneSound = () => {}, unlockAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const chatOnly = workspaceKind === "chat" || session?.workspaceKind === "chat";
@@ -337,7 +346,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     retryInfo, reconnecting, composerDelivery, contextUsage, forkingEntryId, summarizationRetry, automation, handleSetAutomation,
     isCompacting, compactError, compactNotice, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
     slashCommands, slashCommandsLoading, queuedMessages,
-    notices, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused,
+    notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused,
+    webCardWaits, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     isAutoModelSelection,
     isAutoThinkingSelection,
     defaultModel,
@@ -1081,6 +1091,40 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     current.sessionId = messageKeySessionId;
     return assignMessageKeys(current.tracker, messages, entryIds);
   }, [messageKeySessionId, messages, entryIds]);
+  // A long-lived UI opens in a right-panel tab beside the main chat; a panel chat has no
+  // panel of its own, so it shows them in the floating extension panel after the waiting ones.
+  const floatingCustomUis = useMemo(
+    () => panel ? [...waitingCustomUis, ...longLivedCustomUis] : waitingCustomUis,
+    [panel, waitingCustomUis, longLivedCustomUis],
+  );
+  const extensionCustomUi = floatingCustomUis[0] ?? null;
+  const waitingExtensionCustomUiCount = Math.max(0, floatingCustomUis.length - 1);
+  const customUiHandlersRef = useRef({ input: sendExtensionCustomInput, answer: answerWebCard, message: messageWebCard, fallBack: fallBackWebCard });
+  customUiHandlersRef.current = { input: sendExtensionCustomInput, answer: answerWebCard, message: messageWebCard, fallBack: fallBackWebCard };
+  const [longLivedUiFeed] = useState(() => createLongLivedUiFeed({
+    input: (request, data) => customUiHandlersRef.current.input(request, data),
+    answer: (requestId, value) => customUiHandlersRef.current.answer(requestId, value),
+    message: (requestId, message) => customUiHandlersRef.current.message(requestId, message),
+    fallBack: (requestId) => customUiHandlersRef.current.fallBack(requestId),
+  }));
+  useEffect(() => {
+    if (!panel) longLivedUiFeed.set(longLivedCustomUis);
+  }, [panel, longLivedUiFeed, longLivedCustomUis]);
+  useEffect(() => {
+    if (!panel) longLivedUiFeed.setCards({ sessionId: commandSessionId, fallbacks: webCardFallbacks });
+  }, [panel, longLivedUiFeed, commandSessionId, webCardFallbacks]);
+  useEffect(() => {
+    if (panel || !onLongLivedUiFeed) return;
+    onLongLivedUiFeed(longLivedUiFeed);
+    return () => onLongLivedUiFeed(null);
+  }, [panel, longLivedUiFeed, onLongLivedUiFeed]);
+  const webCardSessionId = session?.id;
+  const webCards = useWebCards(webCardSessionId, messageCwd, webCardsRevision);
+  const webCardContext = useMemo<WebCardContextValue | null>(() => (
+    webCardSessionId && messageCwd && webCards.size > 0
+      ? { sessionId: webCardSessionId, cwd: messageCwd, cards: webCards, waits: webCardWaits, answer: answerWebCard, fallBack: fallBackWebCard }
+      : null
+  ), [answerWebCard, fallBackWebCard, messageCwd, webCardSessionId, webCardWaits, webCards]);
   const promptAnchorSpacerRef = useRef<HTMLDivElement | null>(null);
   const promptAnchorSpacerHeightRef = useRef(0);
   const promptAnchorMeasureFrameRef = useRef<number | null>(null);
@@ -1318,6 +1362,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   const hasExtensionStatus = formatExtensionStatusLine(extensionStatuses).length > 0;
 
   return (
+    <WebCardContext.Provider value={webCardContext}>
     <div
       className="chat-window chat-content relative flex h-full min-w-0 flex-col overflow-hidden"
       data-session-busy={sessionBusy ? "true" : undefined}
@@ -1425,7 +1470,15 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
           <ExtensionDialog key={extensionDialog.id} request={extensionDialog} waitingCount={waitingExtensionDialogCount} onRespond={respondToExtensionUi} />
         )}
         {extensionCustomUi && (
-          <ExtensionCustomPanel key={extensionCustomUi.id} request={extensionCustomUi} waitingCount={waitingExtensionCustomUiCount} onInput={sendExtensionCustomInput} />
+          <ExtensionCustomPanel
+            key={extensionCustomUi.id}
+            request={extensionCustomUi}
+            waitingCount={waitingExtensionCustomUiCount}
+            onInput={sendExtensionCustomInput}
+            card={commandSessionId && showsPluginUiCard(extensionCustomUi, webCardFallbacks)
+              ? { sessionId: commandSessionId, onAnswer: answerWebCard, onMessage: messageWebCard, onFallBack: fallBackWebCard }
+              : null}
+          />
         )}
         {isEmptyNew && <HomeUsageDashboard />}
         {!isEmptyNew && <>
@@ -1899,6 +1952,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       </div>
       {isEmptyNew && !homeDashboardEnabled && <div className="min-h-0 flex-1" />}
     </div>
+    </WebCardContext.Provider>
   );
 }
 
@@ -2455,22 +2509,29 @@ function ExtensionCustomPanel({
   request,
   waitingCount,
   onInput,
+  card,
 }: {
   request: ExtensionCustomRequest;
   /** Further custom panels queued behind this one; each opens after this one closes. */
   waitingCount: number;
   onInput: (request: ExtensionCustomRequest, data: string) => void;
+  /** The command's web card draws the request instead of its TUI lines (ADR 0008). */
+  card: {
+    sessionId: string;
+    onAnswer: (requestId: string, value: unknown) => void;
+    onMessage: (requestId: string, message: unknown) => void;
+    onFallBack: (requestId: string) => void;
+  } | null;
 }) {
   const { t } = useI18n();
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const composingRef = useRef(false);
   const [collapsed, setCollapsed] = useState(false);
   const displayLines = normalizeCustomPanelLines(request.lines);
   const summary = displayLines.find((line) => line.trim())?.trim();
 
   useEffect(() => {
-    if (!collapsed) inputRef.current?.focus();
-  }, [collapsed]);
+    if (!collapsed && !card) inputRef.current?.focus();
+  }, [card, collapsed]);
 
   return (
     <div
@@ -2528,14 +2589,15 @@ function ExtensionCustomPanel({
       <div
         role="dialog"
         onClick={(event) => {
-          if (!(event.target as HTMLElement).closest("button")) inputRef.current?.focus();
+          if (!card && !(event.target as HTMLElement).closest("button")) inputRef.current?.focus();
         }}
         style={{
           pointerEvents: "auto",
           position: "relative",
           // #947: the extension already wrapped its lines to the width it asked for;
           // show them whole when that is wider than the usual 920px instead of scrolling.
-          width: "max-content",
+          // A card lays itself out in the usual width.
+          width: card ? "min(920px, 100%)" : "max-content",
           minWidth: "min(920px, 100%)",
           maxWidth: "100%",
           maxHeight: "min(760px, 100%)",
@@ -2549,54 +2611,7 @@ function ExtensionCustomPanel({
           outline: "none",
         }}
       >
-        <textarea
-          ref={inputRef}
-           aria-label={t("chat.extensionInput")}
-          autoCapitalize="off"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          onKeyDown={(event) => {
-            if (composingRef.current || isImeComposing(event)) return;
-            const data = toTerminalKeyData(event);
-            if (!data) return;
-            event.preventDefault();
-            event.stopPropagation();
-            onInput(request, data);
-          }}
-          onInput={(event) => {
-            if (composingRef.current || isImeComposing(event)) return;
-            const text = event.currentTarget.value;
-            event.currentTarget.value = "";
-            if (text) onInput(request, text);
-          }}
-          onCompositionStart={() => {
-            composingRef.current = true;
-          }}
-          onCompositionEnd={(event) => {
-            composingRef.current = false;
-            const input = event.currentTarget;
-            queueMicrotask(() => {
-              const text = input.value;
-              input.value = "";
-              if (text) onInput(request, text);
-            });
-          }}
-          onPaste={(event) => {
-            event.preventDefault();
-            const text = event.clipboardData.getData("text");
-            if (text) onInput(request, asBracketedPaste(text));
-          }}
-          style={{
-            position: "absolute",
-            width: 1,
-            height: 1,
-            padding: 0,
-            border: 0,
-            opacity: 0,
-            pointerEvents: "none",
-          }}
-        />
+        {!card && <CustomUiKeyInput ref={inputRef} onData={(data) => onInput(request, data)} />}
         <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 12px", borderBottom: "var(--hairline) solid var(--border)" }}>
            <div style={{ color: "var(--text)", fontSize: "var(--fs-body)", fontWeight: "var(--fw-semibold)" }}>{t("chat.extensionPanel")}</div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -2625,7 +2640,8 @@ function ExtensionCustomPanel({
               </svg>
             </button>
             <button
-              onClick={() => onInput(request, "\x03")}
+              // A card closes as its own cancel() would; a TUI component gets Ctrl+C, as before.
+              onClick={() => card ? card.onAnswer(request.id, undefined) : onInput(request, "\x03")}
               style={{
                 padding: "5px 9px",
                 borderRadius: "var(--radius-sm)",
@@ -2640,22 +2656,35 @@ function ExtensionCustomPanel({
             </button>
           </div>
         </div>
-        <pre
-          style={{
-            margin: 0,
-            padding: 14,
-            minHeight: 0,
-            overflow: "auto",
-            background: "var(--bg-panel)",
-            color: "var(--text)",
-            fontFamily: "var(--font-mono)",
-            fontSize: "var(--fs-body)",
-            lineHeight: 1.45,
-            whiteSpace: "pre",
-          }}
-        >
-          <AnsiText text={displayLines.join("\n")} />
-        </pre>
+        {card ? (
+          <div style={{ minHeight: 0, overflow: "auto" }}>
+            <PluginUiCard
+              sessionId={card.sessionId}
+              request={request}
+              title={summary || t("chat.extensionPanel")}
+              onAnswer={card.onAnswer}
+              onMessage={card.onMessage}
+              onFallBack={card.onFallBack}
+            />
+          </div>
+        ) : (
+          <pre
+            style={{
+              margin: 0,
+              padding: 14,
+              minHeight: 0,
+              overflow: "auto",
+              background: "var(--bg-panel)",
+              color: "var(--text)",
+              fontFamily: "var(--font-mono)",
+              fontSize: 13,
+              lineHeight: 1.45,
+              whiteSpace: "pre",
+            }}
+          >
+            <AnsiText text={displayLines.join("\n")} />
+          </pre>
+        )}
       </div>
       )}
     </div>

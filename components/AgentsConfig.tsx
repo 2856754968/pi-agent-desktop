@@ -9,6 +9,8 @@ import type { ProjectTrustStatus, SubagentProfilesResponse, SubagentSettingsResp
 import { sendAgentCommand } from "@/lib/agent-client";
 import { displayPathWithin, shortenPath } from "@/lib/display-path";
 import type { ModelsData } from "@/lib/models-cache";
+import { THINKING_LEVELS } from "@/lib/thinking-levels";
+import { profileModelBase, withSortedTools, type EditableProfile } from "./agents-config-helpers";
 import { isSubagentProfileOverridden } from "@/lib/subagent-profile-precedence";
 import type { SubagentProfile, SubagentScope, SubagentWritableScope } from "@/lib/subagents";
 import {
@@ -41,13 +43,13 @@ import {
 import { ModelSelector } from "./ModelSelector";
 import { ConfirmDangerButton } from "./ConfirmDangerButton";
 import { projectTrustReloadKey } from "./settings-ui-helpers";
+import { sameSettingsDraft } from "@/lib/settings-draft";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
 
 const TOOL_OPTIONS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
-const THINKING_OPTIONS = ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const THINKING_OPTIONS = ["", ...THINKING_LEVELS] as const;
 
-type EditableProfile = Omit<SubagentProfile, "scope" | "filePath">;
 type EditorMode = "view" | "edit" | "create";
 
 const EMPTY_PROFILE: EditableProfile = {
@@ -153,6 +155,7 @@ export function AgentsConfig({
   onReloaded,
   embedded = false,
   trust,
+  onDirtyChange,
 }: {
   cwd: string;
   sessionId?: string | null;
@@ -161,6 +164,8 @@ export function AgentsConfig({
   embedded?: boolean;
   /** The page's trust status for `cwd`; a new decision loads the model list again. */
   trust?: ProjectTrustStatus | null;
+  /** Reports whether closing Settings, or opening another profile, would discard the draft. */
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const isMobile = useIsMobile();
   const { t } = useI18n();
@@ -170,6 +175,8 @@ export function AgentsConfig({
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(() => getLastSettingsSelection("agents", cwd));
   const [draft, setDraft] = useState<EditableProfile>(EMPTY_PROFILE);
+  /** The create form's first draft: an untouched New profile closes without a prompt. */
+  const [createdDraft, setCreatedDraft] = useState<EditableProfile>(EMPTY_PROFILE);
   const [mode, setMode] = useState<EditorMode>("view");
   const [targetScope, setTargetScope] = useState<SubagentWritableScope>("global");
   const [loading, setLoading] = useState(true);
@@ -194,6 +201,17 @@ export function AgentsConfig({
     modelId: model.id,
     name: model.name,
   })), [modelOptions]);
+
+  /**
+   * The draft as the file holds it: the list's profile, or the create form's
+   * first value. A read-only built-in is never a change. Changing every field
+   * back to its loaded value makes the panel clean again; the tools are an
+   * allow-list, so a tool switched off and on again (now last) is no change.
+   */
+  const savedDraft = mode === "create" ? createdDraft : selected ? editableProfile(selected) : null;
+  const dirty = !loading && mode !== "view" && savedDraft !== null
+    && !sameSettingsDraft(withSortedTools(draft), withSortedTools(savedDraft));
+  const confirmDiscardDraft = () => !dirty || window.confirm(t("settings.discardChanges"));
 
   const loadProfiles = useCallback(async (preferredKey?: string) => {
     setLoading(true);
@@ -254,6 +272,11 @@ export function AgentsConfig({
     if (selectedKey) setLastSettingsSelection("agents", selectedKey, cwd);
   }, [cwd, selectedKey]);
 
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
+
   // The model list follows the folder's trust: GET /api/models leaves out an
   // untrusted project's extensions, which can register providers. Trust can
   // change while this section stays mounted (hidden) in Settings, by trusting
@@ -281,6 +304,7 @@ export function AgentsConfig({
   }, [cwd, trustKey]);
 
   const selectProfile = (profile: SubagentProfile) => {
+    if (!confirmDiscardDraft()) return;
     setSelectedKey(profileKey(profile));
     setDraft(editableProfile(profile));
     setMode(isWritableScope(profile.scope) ? "edit" : "view");
@@ -289,25 +313,30 @@ export function AgentsConfig({
   };
 
   const beginCreate = () => {
+    if (!confirmDiscardDraft()) return;
     let name = "custom-agent";
     let suffix = 2;
     while (profiles.some((profile) => profile.name === name)) name = `custom-agent-${suffix++}`;
+    const created = { ...EMPTY_PROFILE, name, displayName: name };
     setSelectedKey(null);
-    setDraft({ ...EMPTY_PROFILE, name, displayName: name });
+    setDraft(created);
+    setCreatedDraft(created);
     setMode("create");
     setTargetScope("global");
     setError(null);
   };
 
   const beginDuplicate = () => {
-    if (!selected) return;
+    if (!selected || !confirmDiscardDraft()) return;
     const name = duplicateProfileName(selected.name, profiles);
-    setSelectedKey(null);
-    setDraft({
+    const duplicated = {
       ...editableProfile(selected),
       name,
       displayName: t("agents.copyName", { name: selected.displayName }),
-    });
+    };
+    setSelectedKey(null);
+    setDraft(duplicated);
+    setCreatedDraft(duplicated);
     setMode("create");
     setTargetScope(isWritableScope(selected.scope) ? selected.scope : "global");
     setError(null);

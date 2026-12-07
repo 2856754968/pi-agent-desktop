@@ -87,7 +87,7 @@ export async function GET(
       leafId,
       models: liveRpc?.inner.modelRuntime,
     });
-    const context = attachTranscriptNotices(buildSessionContext(entries as never, leafId, {
+    const context = attachTranscriptNotices(buildSessionContext(entries, leafId, {
       deferThinking,
       deferToolResultImages,
       tail,
@@ -124,7 +124,7 @@ export async function GET(
       ? await resolveSessionIdByPath(header.parentSession)
       : undefined;
     const subagent = header
-      ? readSubagentRun(entries as never, header.id, filePath)
+      ? readSubagentRun(entries, header.id, filePath)
       : null;
     const toolNames = readSubagentSessionResources(entries as never)?.tools
       ?? readSessionToolSelection(entries as never);

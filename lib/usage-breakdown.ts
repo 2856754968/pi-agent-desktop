@@ -43,7 +43,7 @@ function finish(totalsByKey: Map<string, Totals>): UsageCostBreakdownEntry[] {
  * model's requests show up under the physical models it routed to; cache-warming `usage`
  * entries count for their model; everything else lands in one bucket.
  */
-export function getUsageCostBreakdown(entries: SessionEntry[]): UsageCostBreakdownEntry[] {
+export function getUsageCostBreakdown(entries: readonly SessionEntry[]): UsageCostBreakdownEntry[] {
   const totalsByKey = new Map<string, Totals>();
   for (const entry of entries) {
     if (entry.type === "message") addMessage(totalsByKey, entry.message as AgentMessage);

@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { Script, createContext } from "node:vm";
-import ts from "typescript";
+import { renderSession } from "./__fixtures__/agent-session-harness.mjs";
 
 const source = ts.createSourceFile("useAgentSession.ts", await readFile(new URL("./useAgentSession.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
 const fork = ts.createSourceFile("useForkAgentEvents.ts", await readFile(new URL("./useForkAgentEvents.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
@@ -36,16 +34,16 @@ function setup() {
   return { handle: handler.runInContext(context), banner };
 }
 
-test("the retry banner shows while a retry waits and goes once the retried run starts", () => {
-  const { handle, banner } = setup();
-  handle({ type: "agent_end", willRetry: true });
-  handle({ type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 2000, errorMessage: "overloaded" });
-  assert.deepEqual({ ...banner.current }, { attempt: 1, maxAttempts: 3, errorMessage: "overloaded" });
+test("the retry banner shows while a retry waits and goes once the retried run starts", async (t) => {
+  const { emit, banner } = await running(t);
+  await emit({ type: "agent_end", willRetry: true });
+  await emit({ type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 2000, errorMessage: "overloaded" });
+  assert.deepEqual({ ...banner() }, { attempt: 1, maxAttempts: 3, errorMessage: "overloaded" });
   // pi emits the successful auto_retry_end only after the retry's first complete reply.
-  handle({ type: "agent_start" });
-  assert.equal(banner.current, null);
-  handle({ type: "auto_retry_end", success: true, attempt: 1 });
-  assert.equal(banner.current, null);
+  await emit({ type: "agent_start" });
+  assert.equal(banner(), null);
+  await emit({ type: "auto_retry_end", success: true, attempt: 1 });
+  assert.equal(banner(), null);
 });
 
 test("a summarizer's retry wait shows in the banner until its next attempt starts or the retries finish", () => {
@@ -60,10 +58,10 @@ test("a summarizer's retry wait shows in the banner until its next attempt start
   assert.equal(banner.current, null);
 });
 
-test("the compaction's end clears a summarizer's banner when the stream missed its retry finishing", () => {
-  const { handle, banner } = setup();
-  handle({ type: "summarization_retry_scheduled", attempt: 1, maxAttempts: 3, delayMs: 2000, errorMessage: "503 overloaded" });
+test("the compaction's end clears a summarizer's banner when the stream missed its retry finishing", async (t) => {
+  const { emit, banner } = await running(t);
+  await emit({ type: "summarization_retry_scheduled", attempt: 1, maxAttempts: 3, delayMs: 2000, errorMessage: "503 overloaded" });
   // The stream was down for summarization_retry_attempt_start and _finished.
-  handle({ type: "compaction_end", reason: "manual", result: { summary: "the summary" } });
-  assert.equal(banner.current, null);
+  await emit({ type: "compaction_end", reason: "manual", result: { summary: "the summary" } });
+  assert.equal(banner(), null);
 });

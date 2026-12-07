@@ -16,3 +16,5 @@ export interface LocalePlugin {
 
 /** A `t()` function: a message key and its interpolation params to the text in the current locale. */
 export type Translate = (key: string, params?: TranslationParams) => string;
+
+export type MessageKey = Parameters<Translate>[0];

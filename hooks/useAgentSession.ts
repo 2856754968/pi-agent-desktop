@@ -50,6 +50,7 @@ import type { SettingsSection } from "@/lib/settings-navigation";
 import type { CacheWarmingInfo, ExtensionStatusItem, LeafChangeOptions, RoutedModelInfo } from "@/lib/types";
 import {
   enqueueExtensionUiRequest,
+  isPanelWebCardRequest,
   removeExtensionUiRequest,
   retainExtensionUiRequests,
   upsertExtensionUiRequest,
@@ -477,6 +478,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [sessionStatsOverride, setSessionStatsOverride] = useState<SessionStatsInfo | null>(null);
   const [extensionDialogs, setExtensionDialogs] = useState<ExtensionUiDialogRequest[]>([]);
   const [extensionCustomUis, setExtensionCustomUis] = useState<ExtensionUiCustomRequest[]>([]);
+  // Claimed custom requests whose web card gave up (ADR 0008): the extension's panel shows them.
+  const [webCardFallbacks, setWebCardFallbacks] = useState<ReadonlySet<string>>(() => new Set());
+  // Bumped when the event stream (re)connects: the session's runtime, and so its cards, may be new.
+  const [webCardsRevision, setWebCardsRevision] = useState(0);
   const [extensionStatuses, setExtensionStatuses] = useState<ExtensionStatusItem[]>([]);
   const [extensionWidgets, setExtensionWidgets] = useState<ExtensionWidgetItem[]>([]);
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessages>({ steering: [], followUp: [] });
@@ -494,6 +499,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // The lease request in flight: the renewal tick and the release check share it.
   const leaseRequestRef = useRef<{ sid: string; promise: Promise<SessionLeaseOutcome> } | null>(null);
   const reattachEventStreamRef = useRef<(sid: string) => void>(() => {});
+  // The id commands go to, as state: a fresh composer's session has one before the page's
+  // `session` does (its first prompt may still be out, held by a command's custom UI).
+  const [commandSessionId, setCommandSessionId] = useState<string | null>(session?.id ?? null);
   const sessionIdRef = useRef<string | null>(session?.id ?? null);
   const [appliedIdentity, setAppliedIdentity] = useState<string | null>(session?.id ?? null);
   // Bumped whenever the applied session identity changes: two loads of the
@@ -853,7 +861,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // reconcile) share one request unless the caller forces a fresh read.
     const flightKey = options?.force ? `force:${sid}` : sid;
     const inflight = options?.force ? undefined : loadFlightsRef.current.get(flightKey);
-    if (inflight) return await inflight;
+    if (inflight) return inflight;
   const flight = (async (): Promise<unknown> => {
     let messagesLoaded = false;
     const sessionGeneration = sessionGenerationRef.current;
@@ -1013,7 +1021,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     flight.finally(() => {
       if (loadFlightsRef.current.get(flightKey) === flight) loadFlightsRef.current.delete(flightKey);
     });
-    return await flight;
+    return flight;
   }, [chatWorkspace, seedStreamingSnapshot, setToolPresetState, syncLiveModel]);
 
   const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal }) => {
@@ -1153,6 +1161,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       };
       const realId = result.sessionId;
       sessionIdRef.current = realId;
+      setCommandSessionId(realId);
       if (result.model && newSessionModelOverrideRef.current === selectedModel) {
         setPendingModel(result.model);
         if (!selectedModel) setNewSessionDefaultModel(result.model);
@@ -1428,6 +1437,32 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } catch (e) {
       console.error("Failed to send extension custom UI input:", e);
     }
+  }, []);
+
+  // A web card's `done(value)` or `cancel()` (ADR 0008): the server settles the claimed request.
+  const answerWebCard = useCallback(async (requestId: string, value: unknown) => {
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    try {
+      await sendAgentCommand(sid, { type: "custom_ui_result", id: requestId, value });
+    } catch (e) {
+      console.error("Failed to send web card answer:", e);
+    }
+  }, []);
+
+  // A command card's `send(message)`: the server hands it to the extension's `onMessage`.
+  const messageWebCard = useCallback(async (requestId: string, message: unknown) => {
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    try {
+      await sendAgentCommand(sid, { type: "custom_ui_message", id: requestId, message });
+    } catch (e) {
+      console.error("Failed to send web card message:", e);
+    }
+  }, []);
+
+  const fallBackWebCard = useCallback((requestId: string) => {
+    setWebCardFallbacks((previous) => previous.has(requestId) ? previous : new Set(previous).add(requestId));
   }, []);
 
   const addNotice = useCallback((notice: { id?: string; message: string; type?: NoticeType; durationMs?: number }) => {
@@ -1771,6 +1806,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       case "connected": {
         setReconnecting(false);
         dispatch({ type: "end" });
+        setWebCardsRevision((revision) => revision + 1);
         if (Array.isArray(event.pendingExtensionUiIds)) {
           // The server replays what it still holds right after this event.
           const pending = new Set(event.pendingExtensionUiIds as string[]);
@@ -2947,6 +2983,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // of leaving them queued in front of the new wrapper's.
         setExtensionDialogs([]);
         setExtensionCustomUis([]);
+        setWebCardFallbacks(new Set());
         sessionIdRef.current = activeSessionId;
         if (result?.recreated && sessionPropIdRef.current === activeSessionId) {
           maintainEventsConnected(activeSessionId);
@@ -3149,6 +3186,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     sessionOpenLoadRef.current = null;
     if (session) {
       sessionIdRef.current = session.id;
+      setCommandSessionId(session.id);
       // Snapshot fast path: show the cached history window immediately, then
       // run the normal forced read in the background as the freshness check.
       // Only the settled history fields are restored — no streaming, queue, or
@@ -3384,8 +3422,26 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // The head of each queue is on screen; the rest wait behind it.
   const extensionDialog = extensionDialogs[0] ?? null;
   const waitingExtensionDialogCount = Math.max(0, extensionDialogs.length - 1);
-  const extensionCustomUi = extensionCustomUis[0] ?? null;
-  const waitingExtensionCustomUiCount = Math.max(0, extensionCustomUis.length - 1);
+  // A request a tool call's web card answers stays off the panel queue unless its card gave
+  // up. A command's card takes the panel's place, or a right-panel tab.
+  const panelCustomUis = useMemo(
+    () => extensionCustomUis.filter((request) => !request.webCard || !("toolCallId" in request.webCard) || webCardFallbacks.has(request.id)),
+    [extensionCustomUis, webCardFallbacks],
+  );
+  const webCardWaits = useMemo(() => {
+    const waits = new Map<string, string>();
+    for (const request of extensionCustomUis) {
+      if (request.webCard && "toolCallId" in request.webCard && !webCardFallbacks.has(request.id)) {
+        waits.set(request.webCard.toolCallId, request.id);
+      }
+    }
+    return waits;
+  }, [extensionCustomUis, webCardFallbacks]);
+  // A long-lived one, a command's card placed in the panel (a game the agent plays in turn),
+  // opens in a right-panel tab beside the chat; the others wait on the person in the
+  // extension panel.
+  const waitingCustomUis = useMemo(() => panelCustomUis.filter((request) => !isPanelWebCardRequest(request)), [panelCustomUis]);
+  const longLivedCustomUis = useMemo(() => panelCustomUis.filter(isPanelWebCardRequest), [panelCustomUis]);
 
   /** Re-run the initial session load after a failed fetch (error-state Retry). */
   // Async reads that write session-scoped UI state need their own monotonic
@@ -3407,7 +3463,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     contextUsage, systemPrompt, forkingEntryId, retryLoad, dismissModelScopeWarnings,
     isCompacting, compactError, compactNotice, compactResult, currentModel, displayModel, modelSwitching, sessionStats,
     slashCommands, slashCommandsLoading, queuedMessages,
-    notices: noticeState.visible, addNotice, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput,
+    notices: noticeState.visible, addNotice, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput,
+    webCardWaits, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     isAutoModelSelection: isNew && newSessionModel === null,
     isAutoThinkingSelection: isNew && newSessionThinkingLevel === null,
     defaultModel: newSessionDefaultModel,

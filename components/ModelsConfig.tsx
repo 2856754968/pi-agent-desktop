@@ -1,5 +1,6 @@
 "use client";
 
+import { sameModelsConfigDraft } from "@/lib/settings-draft";
 import { extendModelSelection, removeModelEntries, toggleModelSelection } from "./models-config-helpers";
 import type { ModelContextSettings } from "./ModelContextWindow";
 import { withContextWindowOverride } from "@/lib/model-context";
@@ -8,7 +9,7 @@ import { ThinkingLevelProbe } from "./ThinkingLevelProbe";
 import { BuiltinModelNotice, BuiltinProviderNotice } from "./BuiltinMatchNotice";
 
 import { LLAMA_CPP_PROVIDER_ID } from "@/lib/provider-listing";
-import { useState, useEffect, useCallback, useId, useRef, type ButtonHTMLAttributes, type DragEvent } from "react";
+import { useState, useEffect, useCallback, useId, useMemo, useRef, type ButtonHTMLAttributes, type DragEvent } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type { ModelCatalogPreset, ModelCatalogRecommendation } from "@/lib/model-catalog";
 import type { DiscoveredModel } from "@/lib/model-discovery";
@@ -2008,7 +2009,9 @@ function AddProviderPicker({
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-export function ModelsConfig({ onClose, embedded = false, cwd = null, onOpenMcp }: {
+export function ModelsConfig({ onClose, embedded = false, cwd = null, onOpenMcp, onDirtyChange }: {
+  /** Reports whether closing Settings would discard a models.json draft. */
+  onDirtyChange?: (dirty: boolean) => void;
   onClose: () => void; embedded?: boolean; cwd?: string | null;
   /** Settings › MCP holds the Code mode choice the non-chat models depend on. */
   onOpenMcp?: () => void;
@@ -2018,6 +2021,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onOpenMcp 
   // apply immediately instead of waiting for this panel's Save button.
   const enabledModels = useEnabledModels(cwd);
   const [config, setConfig] = useState<ModelsJson>({ providers: {} });
+  /** models.json as last loaded or saved; the draft is dirty once it differs. */
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -2113,6 +2117,20 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onOpenMcp 
   useEffect(() => {
     if (selection) setLastSettingsSelection("models", JSON.stringify(selection));
   }, [selection]);
+
+  // A provider name typed but not applied is part of the draft, as Save writes it.
+  const pendingProviderName = providerNameDraft?.name.trim() ?? "";
+  const dirty = useMemo(() => {
+    if (loading || loadError || !savedConfig) return false;
+    if (providerNameDraft && config.providers?.[providerNameDraft.provider]
+      && pendingProviderName && pendingProviderName !== providerNameDraft.provider) return true;
+    return !sameModelsConfigDraft(config, savedConfig);
+  }, [config, loadError, loading, pendingProviderName, providerNameDraft, savedConfig]);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
 
   // An overrides-only entry belongs to its built-in provider, not a duplicate custom provider.
   useEffect(() => {
@@ -2382,6 +2400,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onOpenMcp 
       if (!res.ok || d.error) setSaveError(d.error ?? `HTTP ${res.status}`);
       else {
         setSavedOk(true);
+        setSavedConfig(draft);
         setTimeout(() => setSavedOk(false), 2000);
         // models.json just changed under the switches: providers may have been
         // renamed, models added, deleted or renamed. Re-verify the stored

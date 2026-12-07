@@ -1,6 +1,9 @@
 "use client";
 
-import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from "react";
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import { LongLivedUiTab } from "./LongLivedUiTab";
+import { LONG_LIVED_UI_TAB_PREFIX, type LongLivedUiFeed, type LongLivedUiTab as LongLivedUiTabInfo } from "@/lib/long-lived-ui-feed";
+import { dropFileDrafts, endFileDraft, hasUnsavedFileDraft, moveFileDrafts } from "@/lib/file-drafts";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
@@ -143,6 +146,10 @@ const FILE_TREE_AUTO_COLLAPSE_WIDTH = FILE_TREE_MIN_WIDTH + 320;
 function parkedNewSessionDraftKey(cwd: string): string {
   return `parked-new:${cwd}`;
 }
+
+const NO_LONG_LIVED_UI_TABS: readonly LongLivedUiTabInfo[] = [];
+const noLongLivedUiTabs = () => NO_LONG_LIVED_UI_TABS;
+const subscribeNowhere = () => () => {};
 
 export function AppShell() {
   const router = useRouter();
@@ -742,6 +749,14 @@ export function AppShell() {
   }, [activeTopPanel]);
 
   // Files unmount when inactive; workspace terminals stay mounted until closed.
+  // The main chat's long-lived extension UIs, one tab each while they are open (LongLivedUiTab).
+  const [longLivedUiFeed, setLongLivedUiFeed] = useState<LongLivedUiFeed | null>(null);
+  const longLivedTabs = useSyncExternalStore(
+    longLivedUiFeed?.subscribe ?? subscribeNowhere,
+    longLivedUiFeed?.getTabs ?? noLongLivedUiTabs,
+    noLongLivedUiTabs,
+  );
+  const lastLongLivedTabId = longLivedTabs.at(-1)?.id ?? null;
   const [fileTabs, setFileTabs] = useState<Tab[]>([]);
   const [activeFileTabId, setActiveFileTabId] = useState<string | null>(null);
   const [terminalTabs, setTerminalTabs] = useState<TerminalTab[]>([]);
@@ -769,11 +784,16 @@ export function AppShell() {
     filePath: tab.cwd,
     kind: "terminal" as const,
     closing: Boolean(tab.closing),
-  })), ...artifactTabs.map(artifactPanelTab), ...visibleSideTabs.map((tab) => {
+  })), ...longLivedTabs.map((tab) => ({
+      id: tab.id,
+      label: tab.label || translate("chat.extensionPanel"),
+      filePath: tab.label || translate("chat.extensionPanel"),
+      kind: "extension" as const,
+    })), ...artifactTabs.map(artifactPanelTab), ...visibleSideTabs.map((tab) => {
     const member = familyMembers?.find((session) => session.id === tab.sessionId);
     const label = member ? sideChatTitle(member, translate("sideChat.title"), familyMembers ?? []) : translate("sideChat.title");
     return { id: `agent:${tab.sessionId}`, label, filePath: label, kind: "side" as const };
-  })], panelTabOrder), [fileTabs, terminalTabs, artifactTabs, visibleSideTabs, familyMembers, translate, panelTabOrder]);
+  })], panelTabOrder), [fileTabs, terminalTabs, artifactTabs, visibleSideTabs, familyMembers, translate, panelTabOrder, longLivedTabs]);
   const activeSideTab = visibleSideTabs.find((tab) => `agent:${tab.sessionId}` === activeFileTabId) ?? null;
   // A closed tab leaves the saved order, so reopening it appends it like any new tab.
   const panelTabIds = panelTabs.map((tab) => tab.id).join("\n");
@@ -1787,6 +1807,37 @@ export function AppShell() {
     if (!replacement && !remaining.length && !fileTabs.length && !artifactTabs.length) setRightPanelOpen(false);
   };
 
+  // A long-lived UI opening shows its tab at once, as pi's TUI shows the component (a phone
+  // swaps the chat for the panel, as opening a file does). One the page saw before, replayed
+  // when the chat comes back to its session, only returns as a tab. A closed one's tab goes,
+  // and the panel closes with its last tab.
+  const seenLongLivedTabsRef = useRef(new Set<string>());
+  const longLivedTabIds = longLivedTabs.map((tab) => tab.id).join("\n");
+  const previousLongLivedTabIdsRef = useRef<readonly string[]>([]);
+  useEffect(() => {
+    const ids = longLivedTabIds ? longLivedTabIds.split("\n") : [];
+    const previous = previousLongLivedTabIdsRef.current;
+    previousLongLivedTabIdsRef.current = ids;
+    const opened = ids.filter((id) => !seenLongLivedTabsRef.current.has(id));
+    for (const id of opened) seenLongLivedTabsRef.current.add(id);
+    const newest = opened.at(-1);
+    if (newest) {
+      setActiveFileTabId(newest);
+      setRightPanelOpen(true);
+      if (isMobile) {
+        setSidebarOpen(false);
+        setActiveTopPanel(null);
+
+      }
+      return;
+    }
+    const closed = previous.filter((id) => !ids.includes(id));
+    if (closed.length === 0) return;
+    const fallback = ids.at(-1) ?? fileTabs.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? artifactTabs.at(-1)?.id ?? (visibleSideTabs.length ? "agent:" + visibleSideTabs.at(-1)!.sessionId : null);
+    setActiveFileTabId((current) => current && closed.includes(current) ? fallback : current);
+    if (!fallback) setRightPanelOpen(false);
+  }, [longLivedTabIds, isMobile, fileTabs, terminalTabs, artifactTabs, visibleSideTabs]);
+
   const handleCloseFileTab = useCallback((tabId: string) => {
     if (tabId.startsWith("agent:")) {
       const sessionId = tabId.slice("agent:".length);
@@ -1803,28 +1854,45 @@ export function AppShell() {
       if (!remaining.length && !fileTabs.length && !terminalTabs.length && !visibleSideTabs.length) setRightPanelOpen(false);
       return;
     }
+    // A long-lived UI closes itself: its card is cancelled, or its TUI gets Esc, and its tab
+    // goes once the UI is gone.
+    if (tabId.startsWith(LONG_LIVED_UI_TAB_PREFIX)) {
+      longLivedUiFeed?.close(tabId.slice(LONG_LIVED_UI_TAB_PREFIX.length));
+      return;
+    }
     if (terminalTabs.some((tab) => tab.id === tabId)) {
       setTerminalTabs((tabs) => tabs.map((tab) => tab.id === tabId && !tab.closing ? { ...tab, closing: "close" } : tab));
       return;
     }
+    // A file with unsaved edits asks first; closing its tab ends the edit.
+    const fileTab = tabId.startsWith("file:") ? fileTabs.find((tab) => tab.id === tabId) : undefined;
+    if (fileTab?.filePath) {
+      if (
+        hasUnsavedFileDraft(fileTab.filePath)
+        && !window.confirm(translate("files.discardEdit", { file: fileTab.label }))
+      ) return;
+      endFileDraft(fileTab.filePath);
+    }
     setFileTabs((prev) => {
       const next = prev.filter((t) => t.id !== tabId);
-      if (next.length === 0 && terminalTabs.length === 0 && artifactTabs.length === 0 && visibleSideTabs.length === 0) setRightPanelOpen(false);
+      if (next.length === 0 && terminalTabs.length === 0 && artifactTabs.length === 0 && visibleSideTabs.length === 0 && !lastLongLivedTabId) setRightPanelOpen(false);
       return next;
     });
     setActiveFileTabId((cur) => {
       if (cur !== tabId) return cur;
       const remaining = fileTabs.filter((t) => t.id !== tabId);
-      return remaining.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? artifactTabs.at(-1)?.id ?? null;
+      return remaining.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? artifactTabs.at(-1)?.id ?? lastLongLivedTabId;
     });
-  }, [fileTabs, terminalTabs, artifactTabs, visibleSideTabs]);
+  }, [fileTabs, terminalTabs, artifactTabs, visibleSideTabs, lastLongLivedTabId, longLivedUiFeed, translate]);
 
   const handleFileEntryMoved = useCallback((from: string, to: string) => {
+    moveFileDrafts((filePath) => movedFilePath(filePath, from, to));
     setFileTabs((tabs) => retargetFileTabs(tabs, from, to));
     setActiveFileTabId((id) => id ? retargetFileTabId(id, from, to) : null);
   }, []);
 
   const handleFileEntryDeleted = useCallback((path: string) => {
+    dropFileDrafts((filePath) => movedFilePath(filePath, path, path) !== null);
     setFileTabs((tabs) => dropDeletedFileTabs(tabs, path));
     setActiveFileTabId((id) => {
       if (!id?.startsWith("file:") || movedFilePath(id.slice("file:".length), path, path) === null) return id;
@@ -2058,6 +2126,7 @@ export function AppShell() {
     if (cwd === projectTrustCwd) setProjectTrust(status);
   }, [projectTrustCwd]);
 
+  const activeLongLivedTab = longLivedTabs.find((tab) => tab.id === activeFileTabId) ?? null;
   const activeFileTab = fileTabs.find((tab) => tab.id === activeFileTabId) ?? null;
   // A narrow panel collapses the tree only while something is being viewed;
   // with nothing open the tree is the panel's whole content. The preference
@@ -3084,6 +3153,7 @@ export function AppShell() {
               onSystemToolsChange={handleSystemToolsChange}
               onSystemInfoLoaderChange={handleSystemInfoLoaderChange}
               onSessionStatsChange={handleSessionStatsChange}
+              onLongLivedUiFeed={setLongLivedUiFeed}
               onSessionStatsPanelOpen={openSessionStatsPanel}
               onOpenSettings={openSettingsSection}
               onContextUsageChange={handleContextUsageChange}
@@ -3463,7 +3533,7 @@ export function AppShell() {
                 { sourceSessionId: activeFileTab.sourceSessionId, page, line },
               )}
             />
-          ) : !terminalTabs.some((tab) => tab.id === activeFileTabId) ? (
+          ) : !activeLongLivedTab && !terminalTabs.some((tab) => tab.id === activeFileTabId) ? (
             <div className="right-panel-empty">
               <span>{translate("files.noneOpen")}</span>
               {/* The file list starts hidden; offer it where the panel is empty. */}
@@ -3485,6 +3555,9 @@ export function AppShell() {
               />
             </div>
           ))}
+          {activeLongLivedTab && longLivedUiFeed && (
+            <LongLivedUiTab key={activeLongLivedTab.id} feed={longLivedUiFeed} requestId={activeLongLivedTab.requestId} />
+          )}
         </div>
       
         {/* Explorer column — always-on project file tree */}

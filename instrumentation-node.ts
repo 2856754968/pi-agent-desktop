@@ -4,8 +4,14 @@ import { closeAllAgentEventStreams } from "@/lib/agent-event-stream";
 import { startScheduler } from "@/lib/scheduled-tasks";
 import { restartRelayFromConfig } from "@/lib/relay/runtime";
 import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
+import { exitWithLauncher, ignoreClosedOutput } from "@/lib/server-process";
 
 export function registerNodeInstrumentation(): void {
+  // Before anything else: a dead stdout or stderr must not become an
+  // uncaughtException loop, and a server whose launcher is gone shuts down.
+  ignoreClosedOutput();
+  exitWithLauncher();
+
   // Before any session can run a codemode script (lib/codemode-workers.ts).
   applyCodemodeWorkerDefault();
 

@@ -53,7 +53,24 @@ function setup(fetchImpl, openLoad = null) {
   return { context, writes, delays, run: () => retryScript.runInNewContext(context) };
 }
 
-test("model-load failures stay visible through bounded retries and clear on recovery", async () => {
+/** Waits out each retry delay: no attempt a moment before it ends, the next one once it has. */
+async function retries(state, delays, check) {
+  for (const ms of delays) {
+    const before = state.attempts();
+    await state.tick(ms - 1);
+    assert.equal(state.attempts(), before, `nothing before ${ms} ms`);
+    await state.tick(1);
+    assert.equal(state.attempts(), before + 1, `the next attempt after ${ms} ms`);
+    check?.(state.attempts());
+  }
+}
+
+/** A load that never answers: it ends once its request is cancelled. */
+const unanswered = (_url, { signal }) => new Promise((_resolve, reject) => {
+  signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+});
+
+test("model-load failures stay visible through bounded retries and clear on recovery", async (t) => {
   for (const [fetchImpl, expected] of [
     [async () => { throw new TypeError("Failed to fetch"); }, "Failed to fetch"],
     [async () => Response.json({ error: "Access denied" }, { status: 403 }), "Access denied"],
@@ -67,7 +84,7 @@ test("model-load failures stay visible through bounded retries and clear on reco
   }
 
   let attempts = 0;
-  const recovered = setup(async () => {
+  const recovered = await setup(t, async () => {
     if (++attempts === 1) throw new TypeError("Failed to fetch");
     return Response.json({
       models: { "custom:test": "Test" },
@@ -76,49 +93,67 @@ test("model-load failures stay visible through bounded retries and clear on reco
       thinkingLevelPins: { "custom/test": "high" },
     });
   });
-  await recovered.run();
+  assert.equal(recovered.result().modelError, "Failed to fetch");
+  await retries(recovered, [2_000]);
+  await recovered.tick(60_000);
   assert.equal(attempts, 2);
-  assert.deepEqual(recovered.delays, [2_000]);
-  assert.deepEqual(recovered.writes.filter(([name]) => name === "ModelError"), [["ModelError", "Failed to fetch"], ["ModelError", null]]);
-  assert.ok(recovered.writes.some(([name, value]) => name === "ModelList" && value[0].id === "test"));
-  assert.ok(recovered.writes.some(([name, value]) => name === "NewSessionDefaultModel" && value.modelId === "test"));
-  assert.ok(recovered.writes.some(([name, value]) => name === "NewSessionDefaultThinkingLevel" && value === "high"));
+  assert.equal(recovered.result().modelError, null);
+  assert.equal(recovered.result().modelList[0].id, "test");
+  assert.equal(recovered.result().newSessionDefaultModel.modelId, "test");
+  assert.equal(recovered.result().displayThinkingLevel, "high");
 });
 
 test("cancelling model loads prevents state writes and further retries", async () => {
   for (const status of [200, 403]) {
-    const reading = Promise.withResolvers();
-    const state = setup(async (_url, { signal }) => ({
-      ok: status === 200, status,
-      json: () => new Promise((_resolve, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-        reading.resolve();
-      }),
-    }));
-    const completed = state.run();
-    await reading.promise;
-    state.context.controller.abort();
-    await completed;
-    assert.deepEqual(state.writes, []);
-    assert.deepEqual(state.delays, []);
+    let reading;
+    let calls = 0;
+    const read = new Promise((resolve) => { reading = resolve; });
+    const state = await setup(t, async (url, init) => {
+      if (++calls > 1) return unanswered(url, init);
+      return {
+        ok: status === 200, status,
+        json: () => new Promise((_resolve, reject) => {
+          init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+          reading();
+        }),
+      };
+    });
+    await read;
+    state.refresh();
+    await state.step();
+    await state.tick(60_000);
+    assert.equal(state.result().modelError, null, String(status));
+    assert.equal(state.result().modelsMissingCwd, null, String(status));
+    assert.equal(state.attempts(), 2, "only the new load's request, no retry of the cancelled one");
+    await state.teardown();
   }
 
-  const late = setup(async (_url, { signal }) => ({
-    ok: true,
-    json: async () => {
-      late.context.controller.abort();
-      assert.equal(signal.aborted, true);
-      return { models: {}, modelList: [] };
-    },
-  }));
-  await late.run();
-  assert.deepEqual(late.writes, []);
+  // An answer that lands just as the load is cancelled.
+  let answer;
+  const answered = new Promise((resolve) => { answer = resolve; });
+  let lateCalls = 0;
+  const late = await setup(t, async (url, init) => {
+    if (++lateCalls > 1) return unanswered(url, init);
+    return { ok: true, json: () => answered.then((cancel) => {
+      cancel();
+      assert.equal(init.signal.aborted, true);
+      return { models: { "custom:test": "Test" }, modelList: [{ provider: "custom", id: "test", name: "Test" }] };
+    }) };
+  });
+  answer(late.refresh);
+  await late.step();
+  assert.equal(lateCalls, 2);
+  assert.deepEqual(late.result().modelList, []);
+  assert.deepEqual(late.result().modelNames, {});
+  assert.equal(late.result().modelError, null);
+  await late.teardown();
 
-  let attempts = 0;
-  const waiting = setup(async () => { attempts++; throw new TypeError("Failed to fetch"); });
-  waiting.context.delay = async () => waiting.context.controller.abort();
-  await waiting.run();
-  assert.equal(attempts, 1);
+  // A retry waiting out its delay when the load is cancelled.
+  const waiting = await setup(t, async () => { throw new TypeError("Failed to fetch"); });
+  assert.equal(waiting.attempts(), 1);
+  waiting.hook.unmount();
+  await waiting.tick(60_000);
+  assert.equal(waiting.attempts(), 1);
 });
 
 test("the model list is requested only after the session's opening read settles", async () => {

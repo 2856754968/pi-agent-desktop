@@ -28,13 +28,14 @@ import {
   inspectUploadTargets,
   parseUploadConflictStrategy,
   prepareUploadDestination,
-  replaceUploadFile,
+  replaceFileContents,
   validateUploadPaths,
 } from "@/lib/file-upload";
 import {
   parseFormDataWithinLimit,
   parseJsonWithinLimit,
   RequestBodyTooLargeError,
+  readRequestBytesWithinLimit,
 } from "@/lib/bounded-form-data";
 import { isDesktopApiRequestAllowed } from "@/lib/desktop-api-auth";
 import { filePathFromApiSegments, isWindowsAbsolutePath, samePath } from "@/lib/paths";
@@ -44,8 +45,11 @@ import { FILE_WATCH_HEARTBEAT_MS } from "@/lib/file-version";
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
 import { contentDisposition } from "@/lib/content-disposition";
 import { frameAncestorsDirective } from "@/lib/frame-ancestors";
+import { EXT_TO_LANGUAGE } from "@/lib/file-languages";
 import { errorMessage } from "@/lib/errors";
 import { createDirectory, deleteEntry, FileManageError, moveEntry, resolveManagedDirectory } from "@/lib/file-manage";
+import { MAX_TEXT_EDIT_REQUEST_BYTES } from "@/lib/text-edit";
+import { resolveEditableFile, textWriteErrorStatus, writeEditedTextFile } from "@/lib/text-edit-write";
 
 const IGNORED_NAMES = new Set([
   "node_modules", ".git", ".next", "dist", "build", "__pycache__",
@@ -103,32 +107,6 @@ const SERVE_EXT_TO_MIME: Record<string, string> = {
   txt: "text/plain; charset=utf-8",
   svg: "image/svg+xml",
   wasm: "application/wasm",
-};
-
-// The source view highlights every language here but text, pdf and word with
-// the Prism grammar of that name (refractor/all); a name it lacks renders
-// plain. "html" and "markdown" also turn on FileViewer's Preview, so templates
-// that are not pages take "markup". `.m` stays plain: Objective-C and MATLAB
-// both use it.
-const EXT_TO_LANGUAGE: Record<string, string> = {
-  ts: "typescript", tsx: "tsx", mts: "typescript", cts: "typescript",
-  js: "javascript", jsx: "jsx", mjs: "javascript", cjs: "javascript",
-  py: "python", rb: "ruby", php: "php", lua: "lua", pl: "perl", r: "r",
-  go: "go", rs: "rust", java: "java", kt: "kotlin", kts: "kotlin", swift: "swift",
-  scala: "scala", groovy: "groovy", gradle: "groovy", dart: "dart", zig: "zig",
-  c: "c", cpp: "cpp", h: "c", hpp: "cpp", cs: "csharp", mm: "objectivec",
-  ex: "elixir", exs: "elixir", hs: "haskell", ml: "ocaml", clj: "clojure", nix: "nix",
-  html: "html", htm: "html", vue: "markup", svelte: "markup", astro: "markup",
-  css: "css", scss: "scss", less: "less",
-  json: "json", jsonl: "json", yaml: "yaml", yml: "yaml",
-  toml: "toml", ini: "ini", cfg: "ini", properties: "properties",
-  xml: "xml", md: "markdown", mdx: "markdown", tex: "latex",
-  sh: "bash", bash: "bash", zsh: "bash", fish: "bash",
-  ps1: "powershell", psm1: "powershell", bat: "batch", cmd: "batch",
-  sql: "sql", graphql: "graphql", gql: "graphql", proto: "protobuf",
-  dockerfile: "dockerfile", tf: "hcl", hcl: "hcl", diff: "diff", patch: "diff",
-  env: "bash", gitignore: "bash", txt: "text",
-  pdf: "pdf", docx: "word",
 };
 
 function getLanguage(filePath: string): string {
@@ -217,6 +195,35 @@ async function manageEntry(request: NextRequest, segments: string[], type: strin
   }
 }
 
+// The file viewer's save (ADR 0009): the path is an existing file, the body
+// { text, base } its new text and the hash of the bytes the editor started from.
+async function writeTextFile(request: NextRequest, segments: string[]): Promise<NextResponse> {
+  if (!hasJsonContentType(request)) {
+    return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
+  }
+  let body: { text?: unknown; base?: unknown } | null;
+  try {
+    const bytes = await readRequestBytesWithinLimit(request, MAX_TEXT_EDIT_REQUEST_BYTES);
+    body = JSON.parse(new TextDecoder().decode(bytes)) as { text?: unknown; base?: unknown } | null;
+  } catch (error) {
+    if (error instanceof RequestBodyTooLargeError) {
+      return NextResponse.json({ error: "File too large to edit here" }, { status: 413 });
+    }
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  try {
+    const result = await writeEditedTextFile(
+      filePathFromApiSegments(segments),
+      body?.text,
+      body?.base,
+      await getAllowedFileRoots(),
+    );
+    return NextResponse.json(result);
+  } catch (error) {
+    return NextResponse.json({ error: errorMessage(error) }, { status: textWriteErrorStatus(error) });
+  }
+}
+
 function parseUploadPaths(value: unknown): string[] | null {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) return null;
   return value;
@@ -233,8 +240,9 @@ export async function POST(
   try {
     const { path: segments } = await params;
     const type = request.nextUrl.searchParams.get("type") ?? "upload";
-    if (type === "allow-link") return allowLinkedDirectory(request, segments);
-    if (MANAGE_TYPES.has(type)) return manageEntry(request, segments, type);
+    if (type === "allow-link") return await allowLinkedDirectory(request, segments);
+    if (MANAGE_TYPES.has(type)) return await manageEntry(request, segments, type);
+    if (type === "write") return await writeTextFile(request, segments);
 
     const uploadDirectory = await getUploadDirectory(segments);
     if ("response" in uploadDirectory) return uploadDirectory.response;
@@ -448,7 +456,7 @@ export async function POST(
           if (key && written.has(key)) {
             throw Object.assign(new Error("Already exists"), { code: "EEXIST" });
           }
-          await replaceUploadFile(destination, bytes);
+          await replaceFileContents(destination, bytes);
         } else {
           await fs.promises.writeFile(destination, bytes, { flag: "wx" });
         }
@@ -677,6 +685,15 @@ ${bodyHtml}
 </html>`;
 }
 
+function isEditableFile(filePath: string, allowedRoots: Set<string>): boolean {
+  try {
+    resolveEditableFile(filePath, allowedRoots);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ path: string[] }> }
@@ -765,6 +782,11 @@ export async function GET(
       }
       const chunk = readTextPreviewChunk(filePath, stat.size, offset);
       const language = getLanguage(filePath);
+      // Editing goes through the explorer's write checks: a file only a
+      // session referenced, a link, or one inside .git is shown but not edited.
+      if (chunk.edit?.editable && !isEditableFile(filePath, allowedRoots)) {
+        chunk.edit = { editable: false, reason: "access" };
+      }
       return NextResponse.json({ ...chunk, language, size: stat.size, mtime: stat.mtime.toISOString() });
     }
 

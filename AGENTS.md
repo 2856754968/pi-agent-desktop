@@ -151,8 +151,11 @@ changes to shared choices also run `node e2e/option-controls.mjs`.
 --bg --bg-panel --bg-hover --bg-selected --border
 --text --text-muted --text-dim
 --accent --user-bg --tool-bg
+--danger --warning --success
 --font-mono
 ```
+
+Status text, icon strokes and borders use `--danger` / `--warning` / `--success` (Tailwind: `text-danger`, …), never a literal red, amber or green: each theme's value is readable on its background, and on a diff line's tint over it. A background under white text keeps its own color, since a light token there would not read. `app/status-color-contrast.test.mjs` checks both: the contrast per theme, and that no component sets a status color literally.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

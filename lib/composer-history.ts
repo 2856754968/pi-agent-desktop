@@ -1,3 +1,4 @@
+import { inlineImageData } from "@/lib/image-content";
 import type { AgentMessage, UserMessage } from "./types";
 import type { ChatDraftImage } from "./draft-store";
 import { MAX_ATTACHED_IMAGES, isBase64ImageWithinLimits } from "./image-attachments";
@@ -17,11 +18,8 @@ function historyImages(message: UserMessage): ChatDraftImage[] {
   return message.content.flatMap((block) => {
     if (block.type !== "image") return [];
     // Current nested format plus the older flat pi-ai entries.
-    const flat = block as unknown as { data?: unknown; mimeType?: unknown };
-    const data = block.source?.type === "base64" ? block.source.data : flat.data;
-    const mimeType = block.source?.type === "base64" ? block.source.media_type : flat.mimeType;
-    if (typeof data !== "string" || typeof mimeType !== "string") return [];
-    const image = { data, mimeType };
+    const image = inlineImageData(block);
+    if (!image) return [];
     return isBase64ImageWithinLimits(image) ? [image] : [];
   }).slice(0, MAX_ATTACHED_IMAGES);
 }

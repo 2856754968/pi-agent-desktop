@@ -160,7 +160,8 @@ export function untrustedProjectServerEntries(cwd: string): [name: string, value
       length += read;
     }
     if (length > stats.size) return [];
-    const parsed: unknown = JSON.parse(buffer.toString("utf8", 0, length));
+    // A leading byte-order mark is dropped, as the SDK's `loadMcpConfig()` drops it.
+    const parsed: unknown = JSON.parse(buffer.toString("utf8", 0, length).replace(/^\uFEFF/, ""));
     return isRecord(parsed) && isRecord(parsed.mcpServers) ? Object.entries(parsed.mcpServers) : [];
   } catch {
     // Missing, unreadable, swapped for a link, or not JSON: there are no names to report.
@@ -336,8 +337,9 @@ export function watchTransport(
   let discoverId: unknown;
   /** Undefined until `server/discover` is answered, then whether the answer was a result. */
   let discovered: boolean | undefined;
+  let discoverLost = false;
   const restarts = () => mayRestart && initializeRejected && discovered !== true
-    && !(closeCalled && discoverId !== undefined && discovered === undefined);
+    && !(closeCalled && discoverId !== undefined && discovered === undefined && !discoverLost);
   const note = (error: unknown) => {
     if (asksForSignIn(error, usesOAuth)) authRequired = true;
     else if (failure === undefined && errorName(error) !== "McpConnectionClosedError") failure = error;
@@ -375,6 +377,7 @@ export function watchTransport(
       else if (message.method === "server/discover" && discoverId === undefined) discoverId = message.id;
     }
     return send.call(transport, message).catch((error: unknown) => {
+      if (isRecord(message) && message.id !== undefined && message.id === discoverId) discoverLost = true;
       note(error);
       throw error;
     });

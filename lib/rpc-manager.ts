@@ -2,6 +2,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { createAgentSessionFromServices, createAgentSessionServices, createEventBus, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { subscribePiSubagentActivity } from "./pi-subagent-activity";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "crypto";
 import { existsSync, statSync } from "fs";
 import { dirname } from "path";
@@ -46,6 +47,7 @@ import type {
   SessionInfo,
   SessionMessageEntry,
   SubagentSessionStatus,
+  WebCardOnRequest,
 } from "./types";
 import { getUsageCostBreakdown } from "./usage-breakdown";
 import {
@@ -57,6 +59,8 @@ import {
 } from "./session-replacement";
 import { extensionUiTheme } from "./extension-ui-theme";
 import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal";
+import { rememberWebCards, resolveWebCardModule, resolveWebCards, WebPluginHost, type WebCard, type WebCardClaim, type WebCardModuleRef, type WebCardPlacement } from "./web-plugins";
+import { WEB_CARD_MAX_MESSAGE_CHARS } from "./web-card-shell";
 import {
   createSubagentExtension,
   preferPiWebSubagentExtension,
@@ -75,8 +79,10 @@ import {
 import {
   hasSideMetadata,
   readSideRelation,
-  sideToolNames,
+  sideExecutableToolNames,
+  sideRequestToolNames,
 } from "./side-session";
+import { createSideChatToolPolicyExtension } from "./side-tool-policy";
 import { SIDE_SESSION_NAME, sideChatNameFrom } from "./session-family";
 import { createSubagentController, getLiveSubagentStatus, hasUnsettledSubagentRun } from "./subagent-runtime";
 import { isBuiltInSubagentsEnabled } from "./subagent-settings";
@@ -237,7 +243,33 @@ type ActiveCustomUi = {
   width: number;
   resolve: (value: unknown) => void;
   settled: boolean;
+  /** Its card stays in a right-panel tab: the session is idle beside it, and Stop leaves it. */
+  inPanel: boolean;
 };
+
+/**
+ * The web card answering a custom request (ADR 0008): a tool call's card, or the card a
+ * command's `custom()` named, with what the extension handed over to feed it.
+ */
+type CustomUiClaim =
+  | { toolCallId: string }
+  | {
+    card: WebCardModuleRef;
+    placement: WebCardPlacement;
+    props?: () => unknown;
+    onMessage?: (message: unknown) => void;
+    /** The last props sent, as JSON: a render whose props failed keeps showing these. */
+    propsJson?: string;
+  };
+
+/**
+ * The extension command whose handler is running, set around pi's `prompt()` for a command.
+ * A card its `custom()` claims is read from that command's extension folder, and one placed
+ * in the panel calls `release`: the prompt is handed back, so the session is idle beside the
+ * card, as pi's TUI reports it, instead of running until the UI closes.
+ */
+type CommandPromptScope = { wrapper: AgentSessionWrapper; command: McpCommandCandidate; release: () => void };
+const commandPromptScope = new AsyncLocalStorage<CommandPromptScope>();
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -252,6 +284,13 @@ type ExtensionUiRequestBody = Record<string, unknown> & {
 type WrapperMcpHost = Pick<McpHost, "prepareForPrompt" | "dispose"> & Partial<Pick<McpHost, "debugSnapshot">>;
 
 type AgentSessionWrapperOptions = {
+  /**
+   * The web plugin host on this session's event bus (ADR 0008, lib/web-plugins.ts). Absent
+   * (a subagent the controller registers), the session has no cards and claims go unheard.
+   */
+  webPlugins?: WebPluginHost;
+  /** A normal session: its cards are what its folder's sessions read without a runtime draw with. */
+  rememberWebCards?: boolean;
   extensionEvents?: EventBus;
   exactSystemPrompt?: () => string;
   chatOnly?: boolean;
@@ -384,6 +423,8 @@ const COMMANDS_ALLOWED_DURING_SESSION_REPLACEMENT = new Set([
   "get_argument_completions",
   "extension_ui_response",
   "extension_ui_input",
+  "custom_ui_result",
+  "custom_ui_message",
 ]);
 
 export interface RpcSessionStartOptions {
@@ -409,6 +450,11 @@ const CHAT_DELEGATION_TOOL_NAMES: ReadonlySet<string> = new Set(SUBAGENT_CONTROL
 const SDK_DEFAULT_THINKING_LEVEL: ThinkingLevel = "medium";
 
 const CUSTOM_UI_KEYBINDINGS = new TuiKeybindingsManager(TUI_KEYBINDINGS);
+
+// `ctx.mode` for extensions. pi's docs tell authors to guard `custom()` with
+// `ctx.mode === "tui"`, and pi's RPC mode answers `custom()` with nothing; this
+// page renders it, so extensions are told they run in the TUI.
+const EXTENSION_MODE = "tui" as const;
 
 // Tools that belong to the session, not to a branch of it: the ones that reach other tools,
 // and pi-web's subagent tools, which the built-in subagent setting switches on for the whole
@@ -483,6 +529,12 @@ export class AgentSessionWrapper {
   private pendingUiResponses = new Map<string, PendingUiResponse>();
   private pendingUiRequests = new Map<string, AgentEvent>();
   private activeCustomUis = new Map<string, ActiveCustomUi>();
+  private readonly webPlugins?: WebPluginHost;
+  private readonly rememberWebCardsForCwd: boolean;
+  /** The custom request whose factory runs right now: a claim emitted from it is for that request. */
+  private claimingCustomUiId: string | null = null;
+  /** Custom requests a web card answers (ADR 0008), by request id. */
+  private claimedCustomUis = new Map<string, CustomUiClaim>();
   private extensionUiAbortController = new AbortController();
   private extensionStatuses = new Map<string, string>();
   private extensionWidgets = new Map<string, ExtensionWidgetItem>();
@@ -590,6 +642,9 @@ export class AgentSessionWrapper {
       chatWorkspace: options.chatWorkspace,
       chatUnlocked: options.chatUnlocked,
     });
+    this.webPlugins = options.webPlugins;
+    this.rememberWebCardsForCwd = options.rememberWebCards === true;
+    this.webPlugins?.onClaim((claim) => this.claimCustomUiForWebCard(claim));
     this.chatFolder = options.chatFolder === true;
     this.onAgentRunComplete = options.onAgentRunComplete;
     this.onAttentionNeeded = options.onAttentionNeeded;
@@ -1373,14 +1428,14 @@ export class AgentSessionWrapper {
       if (typeof this.inner.bindExtensions === "function") {
         const bindExtensions = this.inner.bindExtensions as (bindings: {
           uiContext?: ExtensionUiContextLike;
-          mode?: "rpc";
+          mode?: typeof EXTENSION_MODE;
           commandContextActions?: ExtensionCommandContextActionsLike;
           shutdownHandler?: () => void;
           onError?: (error: { extensionPath: string; event: string; error: string }) => void;
         }) => Promise<void>;
         await bindExtensions.call(this.inner, {
           uiContext,
-          mode: "rpc",
+          mode: EXTENSION_MODE,
           commandContextActions: this.createExtensionCommandContextActions(),
           shutdownHandler: () => {
             this.extensionShutdownRequested = true;
@@ -1394,12 +1449,13 @@ export class AgentSessionWrapper {
           }),
         });
       } else {
-        this.inner.extensionRunner.setUIContext?.(uiContext, "rpc");
+        this.inner.extensionRunner.setUIContext?.(uiContext, EXTENSION_MODE);
       }
       // Not on a closing wrapper: what it would write lands in a session being shut down,
       // perhaps after a replacement took the file.
       if (this._alive && !this.closing) await this.afterSessionStart?.();
       this.extensionsBound = true;
+      this.rememberCwdWebCards();
       if (isVerboseLogging()) console.log("[pi-web] session_start dispatched to extensions");
     })().catch((err) => {
       this.extensionBindingError = err;
@@ -1434,6 +1490,14 @@ export class AgentSessionWrapper {
         ? this.extensionBindingError
         : new Error(String(this.extensionBindingError));
     }
+  }
+
+  /** The extension command a prompt runs as its handler (`_tryExecuteExtensionCommand`), if any. */
+  private extensionCommandForPrompt(text: string): McpCommandCandidate | undefined {
+    if (!text.startsWith("/")) return undefined;
+    const space = text.indexOf(" ");
+    const name = space === -1 ? text.slice(1) : text.slice(1, space);
+    return name === "" ? undefined : this.extensionCommandCandidates().find((command) => command.name === name);
   }
 
   /** The session's extension commands as pi looks them up: by invocation name, with the extension's path. */
@@ -1965,9 +2029,20 @@ export class AgentSessionWrapper {
           // Not at acceptance: pi accepts a command that awaits a run of its own after that
           // run settled, and the run's Stop must still keep its push and chime away.
           if (!streamingBehavior) this.lastRunAborted = false;
+          // A long-lived custom() the command opens hands the prompt back: the POST is
+          // answered, the count released and prompt_done sent once, while pi's prompt()
+          // goes on waiting for the handler, which returns when that UI closes.
+          let released = false;
+          const releasePrompt = () => {
+            if (released || promptSettled) return;
+            released = true;
+            acceptPreflight();
+            finishPrompt();
+            if (!streamingBehavior) this.emit(this.promptDoneEvent());
+          };
           let prompt: Promise<void>;
           try {
-            prompt = this.inner.prompt(promptMessage, {
+            const runPrompt = () => this.inner.prompt(promptMessage, {
               ...(promptImages?.length ? { images: promptImages } : {}),
               ...(streamingBehavior ? { streamingBehavior } : {}),
               // Files are serialized as text, but the whole submission is model
@@ -1985,6 +2060,10 @@ export class AgentSessionWrapper {
                 acceptPreflight();
               },
             });
+            const promptCommand = this.extensionCommandForPrompt(promptMessage);
+            prompt = promptCommand
+              ? commandPromptScope.run({ wrapper: this, command: promptCommand, release: releasePrompt }, runPrompt)
+              : runPrompt();
           } catch (error) {
             finishPrompt();
             throw error;
@@ -1997,7 +2076,7 @@ export class AgentSessionWrapper {
             const continuation = this.waitForCompactionContinuation();
             if (continuation) await continuation;
             finishPrompt();
-            if (!streamingBehavior) this.emit(this.promptDoneEvent());
+            if (!streamingBehavior && !released) this.emit(this.promptDoneEvent());
           }, (error) => {
             // pi's SDK refuses prompts while a manual compaction runs. Park the
             // submission and flush it at compaction end (the TUI's
@@ -2028,7 +2107,7 @@ export class AgentSessionWrapper {
                 type: "prompt_error",
                 errorMessage: error instanceof Error ? error.message : String(error),
               });
-              if (!streamingBehavior) this.emit(this.promptDoneEvent());
+              if (!streamingBehavior && !released) this.emit(this.promptDoneEvent());
             }
           }).catch((error) => {
             console.error(
@@ -2178,7 +2257,7 @@ export class AgentSessionWrapper {
         // touches this AgentSession, so a running source keeps its run. Only an
         // idle source is shut down, because the browser moves to the child.
         const keepSource = this.isSessionRunningForReplacement();
-        return this.withSessionReplacement("fork", async () => {
+        return await this.withSessionReplacement("fork", async () => {
           const sessionManager = this.inner.sessionManager;
           const currentSessionFile = this.inner.sessionFile;
 
@@ -2241,7 +2320,7 @@ export class AgentSessionWrapper {
           throw new Error("Cannot clone while the session is running");
         }
 
-        return this.withSessionReplacement("clone", async () => {
+        return await this.withSessionReplacement("clone", async () => {
           const sessionDir = dirname(currentSessionFile);
           const sourceManager = SessionManager.open(currentSessionFile, sessionDir);
           const clonedPath = sourceManager.createBranchedSession(leafId);
@@ -2262,7 +2341,7 @@ export class AgentSessionWrapper {
         // `summarize` asks pi to summarize the branch being left onto the target (pi's
         // "Summarize branch?" in /tree); the request blocks until the summary is written,
         // and abort_branch_summary answers it with { cancelled: true, aborted: true }.
-        return this.navigateTreeKeepingToolSelection(command.targetId as string, {
+        return await this.navigateTreeKeepingToolSelection(command.targetId as string, {
           ...(command.summarize === true ? { summarize: true } : {}),
           ...(typeof command.customInstructions === "string" && command.customInstructions.trim()
             ? { customInstructions: command.customInstructions.trim() }
@@ -2446,8 +2525,9 @@ export class AgentSessionWrapper {
         // pi rebuilds from the tools active before, then extensions adjust them as they start
         // again; carry that result so a tool one switched off during reload stays off.
         this.setActiveToolSelection(activeToolNames);
+        this.rememberCwdWebCards();
         if (typeof this.inner.bindExtensions !== "function") {
-          this.inner.extensionRunner.setUIContext?.(this.createExtensionUiContext(), "rpc");
+          this.inner.extensionRunner.setUIContext?.(this.createExtensionUiContext(), EXTENSION_MODE);
         }
         invalidateModelsCache();
         // /reload is how an edited extension is picked up; the provider lists' runtime follows.
@@ -2467,6 +2547,16 @@ export class AgentSessionWrapper {
 
       case "extension_ui_input": {
         this.handleExtensionUiInput(command.id as string, command.data as string);
+        return null;
+      }
+
+      case "custom_ui_result": {
+        this.settleClaimedCustomUi(command.id, command.value);
+        return null;
+      }
+
+      case "custom_ui_message": {
+        this.sendWebCardMessage(command.id, command.message);
         return null;
       }
 
@@ -2977,16 +3067,133 @@ export class AgentSessionWrapper {
     } catch (error) {
       lines = [`Extension custom UI render failed: ${error instanceof Error ? error.message : String(error)}`];
     }
+    // A claimed request still renders: its lines are the page's fallback when the card fails.
+    const claim = this.claimedCustomUis.get(id);
     const event = {
       type: "extension_ui_request",
       id,
       method: "custom",
       lines,
+      ...(claim ? { webCard: this.webCardForRequest(id, claim) } : {}),
     } as ExtensionUiRequest as AgentEvent;
     const isNewRequest = !this.pendingUiRequests.has(id);
     this.pendingUiRequests.set(id, event);
     if (isNewRequest) notifyRunningChange();
     this.emit(event);
+  }
+
+  /**
+   * The cards this session has (ADR 0008): its extensions' registrations for the tools pi
+   * registered, each read from that tool's own folder.
+   */
+  getWebCards(): Map<string, WebCard> {
+    if (!this.webPlugins) return new Map();
+    return resolveWebCards(this.webPlugins.getRegistrations(), this.inner.getAllTools());
+  }
+
+  private rememberCwdWebCards(): void {
+    if (!this.rememberWebCardsForCwd || !this._alive) return;
+    try {
+      rememberWebCards(this.cwd, this.getWebCards());
+    } catch (error) {
+      console.warn(`[pi-web] session ${this.sessionId}: could not list web cards:`, error instanceof Error ? error.message : error);
+    }
+  }
+
+  /**
+   * What the page learns of a request's card: the tool call it belongs to, or a command
+   * card's placement and the JSON its `props()` returns now. Props that fail to read, or
+   * that are not JSON within 64 KiB, leave the card with the last ones it had.
+   */
+  private webCardForRequest(id: string, claim: CustomUiClaim): WebCardOnRequest {
+    if ("toolCallId" in claim) return { toolCallId: claim.toolCallId };
+    if (claim.props) {
+      try {
+        const json = JSON.stringify(claim.props());
+        if (json !== undefined && json.length <= WEB_CARD_MAX_MESSAGE_CHARS) claim.propsJson = json;
+      } catch (error) {
+        this.emit({
+          type: "extension_error",
+          extensionPath: `custom-ui:${id}`,
+          event: "web_card_props",
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return {
+      placement: claim.placement,
+      ...(claim.propsJson !== undefined ? { props: JSON.parse(claim.propsJson) as unknown } : {}),
+    };
+  }
+
+  /**
+   * `pi-web/v1/claim-ui` from inside a custom factory: the request being opened is answered
+   * by a card. pi's bus delivers synchronously, so the factory pi-web is calling right now is
+   * the one that sent it. A tool call's claim is honoured if that call's tool has a card here;
+   * a command's names its module, read from that command's extension folder, so it is honoured
+   * only inside a command handler of this session.
+   */
+  private claimCustomUiForWebCard(claim: WebCardClaim): void {
+    const id = this.claimingCustomUiId;
+    if (!id) return;
+    if ("toolCallId" in claim) {
+      const active = this.activeToolEvents.get(claim.toolCallId);
+      const toolName = (active?.start as { toolName?: unknown } | undefined)?.toolName;
+      if (typeof toolName !== "string" || !this.getWebCards().has(toolName)) return;
+      this.claimedCustomUis.set(id, { toolCallId: claim.toolCallId });
+      return;
+    }
+    const scope = commandPromptScope.getStore();
+    if (scope?.wrapper !== this) return;
+    const card = resolveWebCardModule(scope.command.sourceInfo, claim.entry);
+    if (!card) return;
+    this.claimedCustomUis.set(id, {
+      card,
+      placement: claim.placement,
+      ...(claim.props ? { props: claim.props } : {}),
+      ...(claim.onMessage ? { onMessage: claim.onMessage } : {}),
+    });
+  }
+
+  /** The module of the card a command's open custom request named, for the page to load. */
+  getCustomUiCardModule(id: string): WebCardModuleRef | null {
+    const claim = this.claimedCustomUis.get(id);
+    return claim && "card" in claim && this.activeCustomUis.has(id) ? claim.card : null;
+  }
+
+  /**
+   * A command card's `send(message)`: the extension's `onMessage` gets it, as its component's
+   * `handleInput` gets a key, and the card is drawn again from its props.
+   */
+  private sendWebCardMessage(id: unknown, message: unknown): void {
+    if (typeof id !== "string") return;
+    const claim = this.claimedCustomUis.get(id);
+    const custom = this.activeCustomUis.get(id);
+    if (!claim || !("card" in claim) || !claim.onMessage || !custom) return;
+    let json: string | undefined;
+    try {
+      json = JSON.stringify(message);
+    } catch {
+      return;
+    }
+    if (json === undefined || json.length > WEB_CARD_MAX_MESSAGE_CHARS) return;
+    try {
+      claim.onMessage(JSON.parse(json) as unknown);
+    } catch (error) {
+      this.emit({
+        type: "extension_error",
+        extensionPath: `custom-ui:${id}`,
+        event: "web_card_message",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    if (this.activeCustomUis.get(id) === custom) this.emitCustomUiRender(id, custom);
+  }
+
+  /** A card's `done(value)`: only a claimed request that is still open takes it. */
+  private settleClaimedCustomUi(id: unknown, value: unknown): void {
+    if (typeof id !== "string" || !this.claimedCustomUis.has(id) || !this.activeCustomUis.has(id)) return;
+    this.closeCustomUi(id, value);
   }
 
   private closeCustomUi(id: string, value: unknown): void {
@@ -2995,6 +3202,7 @@ export class AgentSessionWrapper {
     custom.settled = true;
     this.activeCustomUis.delete(id);
     if (this.pendingUiRequests.delete(id)) notifyRunningChange();
+    this.claimedCustomUis.delete(id);
     try {
       custom.component.dispose?.();
     } catch {
@@ -3039,9 +3247,11 @@ export class AgentSessionWrapper {
 
     const id = randomUUID();
     const width = this.getCustomUiWidth(options);
+    const scope = commandPromptScope.getStore();
 
     return new Promise<T>((resolve, reject) => {
       let completed = false;
+      let outlivesStop = false;
       const tui = createHeadlessCustomUiTui(
         () => {
           const custom = this.activeCustomUis.get(id);
@@ -3052,8 +3262,9 @@ export class AgentSessionWrapper {
       const finish = (value: T) => {
         if (completed) return;
         completed = true;
+        this.claimedCustomUis.delete(id);
         stopSignal.removeEventListener("abort", onStop);
-        if (stopSignal.aborted) reject(stopSignal.reason);
+        if (stopSignal.aborted && !outlivesStop) reject(stopSignal.reason);
         else resolve(value);
       };
       const done = (value: T) => {
@@ -3067,7 +3278,16 @@ export class AgentSessionWrapper {
       stopSignal.addEventListener("abort", onStop, { once: true });
 
       Promise.resolve()
-        .then(() => completed ? undefined : factory(tui, extensionUiTheme(), CUSTOM_UI_KEYBINDINGS, done))
+        .then(() => {
+          if (completed) return undefined;
+          // A web card's claim is emitted from the factory's synchronous part (ADR 0008).
+          this.claimingCustomUiId = id;
+          try {
+            return factory(tui, extensionUiTheme(), CUSTOM_UI_KEYBINDINGS, done);
+          } finally {
+            this.claimingCustomUiId = null;
+          }
+        })
         .then((component) => {
           if (completed) {
             try {
@@ -3081,16 +3301,26 @@ export class AgentSessionWrapper {
             finish(undefined as T);
             return;
           }
+          // A command's card placed in the panel stays open beside the chat: the command's
+          // prompt is handed back (CommandPromptScope), and Stop, which stops a run, leaves it.
+          const claim = this.claimedCustomUis.get(id);
+          const inPanel = claim !== undefined && "card" in claim && claim.placement === "panel";
           const custom: ActiveCustomUi = {
             component: component as CustomUiComponent,
             width,
             resolve: (value) => finish(value as T),
             settled: false,
+            inPanel,
           };
           this.activeCustomUis.set(id, custom);
+          if (inPanel) {
+            outlivesStop = true;
+            stopSignal.removeEventListener("abort", onStop);
+          }
           this.emitCustomUiRender(id, custom);
           // Once per dialog: it re-renders on every keypress and redraw.
           this.notifyAttentionNeeded({ method: "custom" });
+          if (inPanel && scope?.wrapper === this) scope.release();
         })
         .catch((error) => {
           if (completed) return;
@@ -3342,10 +3572,11 @@ export class AgentSessionWrapper {
         this.syncProjectTrust();
         await this.inner.reload({
           beforeSessionStart: () => {
-            this.inner.extensionRunner.setUIContext?.(this.createExtensionUiContext(), "rpc");
+            this.inner.extensionRunner.setUIContext?.(this.createExtensionUiContext(), EXTENSION_MODE);
           },
         });
         this.reportReloadIssues();
+        this.rememberCwdWebCards();
         // As the `reload` command: the provider lists' runtime follows.
         invalidateModelRuntimeWithExtensions();
       },
@@ -3876,7 +4107,7 @@ export async function setRpcChatUnlock(
 }
 
 function runtimeMessageText(entry: SessionMessageEntry): string {
-  if (entry.message.role === "bashExecution") return "";
+  if (!("content" in entry.message)) return "";
   const content = entry.message.content;
   if (typeof content === "string") return content;
   return content
@@ -4315,11 +4546,10 @@ export async function startRpcSession(
   const isSideChat = !chatWorkspace && hasSideMetadata(sessionEntries);
   if (isSideChat && !readSideRelation(sessionEntries)) throw new Error("Invalid side chat metadata");
   const sideChatTools = isSideChat && !chatOnly;
-  const selectedToolNames = sideChatTools
-    ? sideToolNames(pinnedToolNames, sessionManager.getBranch().flatMap((entry) => (
+  const sideSystemMessages = sideChatTools ? sessionManager.getBranch().flatMap((entry) => (
         entry.type === "message" && entry.message.role === "system" ? [entry.message] : []
-      )))
-    : pinnedToolNames;
+      )) : [];
+  const selectedToolNames = sideChatTools ? sideRequestToolNames(pinnedToolNames, sideSystemMessages) : pinnedToolNames;
   const finishStartingSession = trackStartingSession(sessionCwd);
   const starting = (async () => {
     // Some extensions access the SDK's global theme even outside the terminal UI.
@@ -4406,6 +4636,7 @@ export async function startRpcSession(
       ...(skillsBinding?.loaderOptions.extensionFactories ?? []),
     ];
     const extensionEvents = createEventBus();
+    const webPlugins = new WebPluginHost(extensionEvents);
     const services = await createAgentSessionServices({
       cwd: sessionCwd,
       agentDir,
@@ -4464,6 +4695,7 @@ export async function startRpcSession(
               llamaCppExtension,
               ...(builtins?.extensions ?? []),
               createReadOnlyMcpPolicyExtension(),
+              ...(sideChatTools ? [createSideChatToolPolicyExtension(resolveShellTools(sideExecutableToolNames(pinnedToolNames, sideSystemMessages), settingsManager.getDefaultTools()))] : []),
               createArtifactGuideExtension(),
               createProjectCommandBashExtension({
                 cwd: sessionCwd,
@@ -4659,6 +4891,8 @@ export async function startRpcSession(
       }
       : undefined;
     const wrapper = new AgentSessionWrapper(inner, {
+      webPlugins,
+      rememberWebCards: !chatOnly && !subagentResources && !isSideChat,
       extensionEvents,
       exactSystemPrompt,
       chatOnly,

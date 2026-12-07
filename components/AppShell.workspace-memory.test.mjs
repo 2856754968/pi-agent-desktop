@@ -73,6 +73,7 @@ test("New restores the draft after session navigation and workspace auto-restore
       const session = { id: "remembered", cwd: rememberedCwd, projectKey: cwd };
       const response = Promise.withResolvers();
       const context = vm.createContext({
+        noteSessionNavigation() {},
         ...draftStore,
         crypto: globalThis.crypto,
         queueMicrotask,

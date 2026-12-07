@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { Script } from "node:vm";
 import { createJiti } from "jiti";
-import ts from "typescript";
 
 const jiti = createJiti(import.meta.url, {
   jsx: { runtime: "automatic" },
@@ -114,10 +112,9 @@ test("follow-up shortcuts preserve newline, IME, mobile and completion behavior"
     }
     return ts.forEachChild(node, findHandler);
   }
-  // Execute the component's actual callback without mounting the rest of the UI.
-  const script = new Script(ts.transpileModule(findHandler(source).getText(source), {
-    compilerOptions: { target: ts.ScriptTarget.ES2020 },
-  }).outputText);
+}
+
+test("follow-up shortcuts preserve newline, IME, mobile and completion behavior", () => {
   const cases = [
     ["Enter queues a follow-up", {}, {}, "followup"],
     ["Alt+Enter follows up", { altKey: true }, {}, "followup"],
@@ -594,11 +591,9 @@ test("locks built-in command submission until it settles", async () => {
     attachedImages: [],
     attachedFilesRef: { current: [] }, composeMessageWithAttachedFiles,
     attachedImagesRef: { current: [] },
-    builtinCommandPendingRef: { current: false },
+    builtinCommandPendingRef,
     builtinCommandFocusRef: { current: null },
     textareaRef: { current: null },
-    document: { activeElement: {} },
-    canClearBuiltinCommandInput,
     clearInput() {},
     onBuiltinCommand: async () => new Promise((resolve) => { callback.resolve = resolve; }),
     setBuiltinCommandPending(value) { callback.pendingStates.push(value); },
@@ -663,24 +658,10 @@ test("Enter on pi's built-in /mcp submits it at once; other extension commands s
   assert.match(sourceText, /if \(sendShortcut && submitsSlashCommandOnEnter\(value, selectedCommand, isStreaming\)\) \{/);
 });
 
-function chatInputCallback(name, context) {
-  const sourceText = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
-  const source = ts.createSourceFile("ChatInput.tsx", sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  function findCallback(node) {
-    if (ts.isVariableDeclaration(node) && node.name.getText(source) === name) {
-      return node.initializer.arguments[0];
-    }
-    return ts.forEachChild(node, findCallback);
-  }
-  return new Script(ts.transpileModule(findCallback(source).getText(source), {
-    compilerOptions: { target: ts.ScriptTarget.ES2020 },
-  }).outputText).runInNewContext(context);
-}
-
 test("while a run streams, a bare /mcp opens Settings or is queued as before", async () => {
   const run = async (value, handled, { mode = "steer", images = [], references = [] } = {}) => {
     const calls = { builtin: [], prompts: [], steered: [], steered: [], cleared: 0 };
-    const sendQueued = chatInputCallback("sendQueued", {
+    queueDraft(mode, {
       value,
       attachedFilesRef: { current: [] }, composeMessageWithAttachedFiles,
       attachedImages: images,
@@ -695,11 +676,11 @@ test("while a run streams, a bare /mcp opens Settings or is queued as before", a
       resolveSessionReferences: async (message) => message,
       sessionMentionTargetsRef: { current: new Map() },
       runBuiltinCommand: async (message) => { calls.builtin.push(message); return handled; },
+      handleSend: async () => assert.fail("only a ! command is sent"),
       onPromptWithStreamingBehavior: (message, behavior, attached) => calls.prompts.push([message, behavior, attached?.length ?? 0]),
       onSteer() { throw new Error("slash messages are prompts"); },
       onFollowUp: (message, attached) => calls.prompts.push([message, "followUp", attached?.length ?? 0]),
     });
-    sendQueued(mode);
     await new Promise((resolve) => setImmediate(resolve));
     return calls;
   };
@@ -730,7 +711,6 @@ test("handleSend lets a handled /mcp through while streaming and sends an unowne
       attachedFilesRef: { current: [] }, composeMessageWithAttachedFiles,
       attachedImages: [],
       attachedReferencesRef: { current: [] },
-      withSessionReferences: (text) => text,
       onAudioUnlock() {},
       isStreaming,
       workspaceUnavailable: null,
@@ -742,7 +722,6 @@ test("handleSend lets a handled /mcp through while streaming and sends an unowne
       async submitResolvedMessage(message, images, submit) { submit(message, images.length ? images : undefined); },
       onSend: (message) => calls.sent.push(message),
     });
-    await handleSend();
     return calls;
   };
   assert.deepEqual(await run("/mcp", { isStreaming: true, handled: true }), { builtin: ["/mcp"], sent: [] });
@@ -1207,6 +1186,35 @@ test("reference submission is single-flight and preserves newer drafts", async (
   failed.state.resolveSessionReferences = async () => "ok";
   await chatInputCallback("submitResolvedMessage", failed.state)("x", failed.images, text => failed.sent.push(text));
   assert.equal(failed.sent.length, 1);
+});
+
+test("the composer's cap is the box's resolved max-height: 30% of a tall viewport, 200 px at least", () => {
+  // As pi's TUI editor grows to 30% of the terminal's rows. A stand-in with no
+  // window (or a max-height that is not a length) falls back to 200 px.
+  const fake = (scrollHeight, maxHeight) => ({
+    value: "a long draft",
+    style: { height: "", overflowY: "" },
+    scrollTop: 0,
+    get scrollHeight() { return scrollHeight; },
+    clientHeight: 24,
+    ownerDocument: maxHeight === undefined ? undefined : { defaultView: { getComputedStyle: () => ({ maxHeight }) } },
+  });
+
+  const tallWindow = fake(800, "294px");
+  autoGrowTextarea(tallWindow);
+  assert.equal(tallWindow.style.height, "294px", "a 981 px viewport lets the box grow to 294 px");
+
+  const shortText = fake(120, "294px");
+  autoGrowTextarea(shortText);
+  assert.equal(shortText.style.height, "120px", "text under the cap still fits its own height");
+
+  const noWindow = fake(800);
+  autoGrowTextarea(noWindow);
+  assert.equal(noWindow.style.height, "200px");
+
+  const unresolved = fake(800, "none");
+  autoGrowTextarea(unresolved);
+  assert.equal(unresolved.style.height, "200px");
 });
 
 test("a capped composer keeps its scroll while it regrows, so a caret at the end stays visible", () => {

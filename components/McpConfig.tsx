@@ -170,7 +170,7 @@ import {
   type McpSignInRun,
 } from "./mcp-sign-in-helpers";
 import { projectTrustReloadKey, scopeLabel } from "./settings-ui-helpers";
-import type { Translate } from "@/lib/i18n/types";
+import type { MessageKey, Translate } from "@/lib/i18n/types";
 
 /** What the panel has loaded; a project the route refused leaves the global listing and `projectError`. */
 export type McpConfigLoad =

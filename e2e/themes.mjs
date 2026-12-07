@@ -1,4 +1,3 @@
-// Run against an existing dev server: node e2e/themes.mjs
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -41,7 +40,7 @@ function contrast(a, b, baseToken) {
       const value = part / 255;
       return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
     });
-    return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+    return red * 0.2126 + green * 0.7152 + blue * 0.0722;
   };
   const backgroundRgb = resolve(b);
   const foreground = parseColor(a);
@@ -50,10 +49,17 @@ function contrast(a, b, baseToken) {
   return (values[0] + 0.05) / (values[1] + 0.05);
 }
 
-try {
+/**
+ * Settings › General's theme swatches: every palette applies, is kept across a
+ * reload and fits its swatch on a desktop and two phone widths. The desktop run
+ * also reads each palette's contrast, the system preference and the arrow keys.
+ */
+export async function checkThemes({ browser, base, artifacts }) {
   for (const width of [1440, 390, 320]) {
+    const desktop = width === 1440;
     const context = await browser.newContext({ viewport: { width, height: 900 }, locale: "en-US", colorScheme: "light", reducedMotion: "reduce" });
     const page = await context.newPage();
+    page.setDefaultTimeout(30_000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     // Keep the check independent of the user's session catalogue.
@@ -159,6 +165,5 @@ try {
     console.log(`PASS ${width}px: palettes, contrast, persistence, system preference, keyboard navigation`);
     await context.close();
   }
-} finally {
-  await browser.close();
+  console.log("PASS: every theme applies, persists and fits its swatch; contrast, system preference and arrow keys on a desktop");
 }
