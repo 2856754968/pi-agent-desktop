@@ -31,6 +31,7 @@ function leafChangeHarness({ pendingSummarySessionId, currentSessionId }) {
   const calls = { activeLeaf: [], summarize: [], loadContext: [] };
   const context = {
     branchSummaryHolds,
+    activeLeafIdRef: { current: null },
     bashRunningRef: { current: false },
     agentRunningRef: { current: false },
     isCompacting: false,
