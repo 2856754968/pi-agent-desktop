@@ -600,7 +600,7 @@ test("queues extension dialogs and custom panels by request id instead of sharin
 
   assert.match(
     source,
-    /import \{\s+enqueueExtensionUiRequest,\s+removeExtensionUiRequest,\s+retainExtensionUiRequests,\s+upsertExtensionUiRequest,\s+\} from "@\/lib\/extension-ui-queue"/,
+    /import \{\s+enqueueExtensionUiRequest,\s+isPanelWebCardRequest,\s+removeExtensionUiRequest,\s+retainExtensionUiRequests,\s+upsertExtensionUiRequest,\s+\} from "@\/lib\/extension-ui-queue"/,
   );
   // A (re)connect drops what the server no longer holds; its replay follows.
   const connectedSource = source.slice(source.indexOf('      case "connected": {'), source.indexOf('      case "agent_start":'));
@@ -624,10 +624,10 @@ test("queues extension dialogs and custom panels by request id instead of sharin
   // The hook keeps exposing what is on screen under the old names, plus how many wait behind it.
   assert.match(source, /const extensionDialog = extensionDialogs\[0\] \?\? null;/);
   assert.match(source, /const waitingExtensionDialogCount = Math\.max\(0, extensionDialogs\.length - 1\);/);
-  assert.match(source, /const extensionCustomUi = extensionCustomUis\[0\] \?\? null;/);
-  assert.match(source, /const waitingExtensionCustomUiCount = Math\.max\(0, extensionCustomUis\.length - 1\);/);
-  assert.match(source, /notices: noticeState\.visible, addNotice, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount,/);
-  assert.match(chatWindowSource, /notices, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount,/);
+  assert.match(chatWindowSource, /const extensionCustomUi = floatingCustomUis\[0\] \?\? null;/);
+  assert.match(chatWindowSource, /const waitingExtensionCustomUiCount = Math\.max\(0, floatingCustomUis\.length - 1\);/);
+  assert.match(source, /notices: noticeState\.visible, addNotice, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis,/);
+  assert.match(chatWindowSource, /notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis,/);
 });
 
 test("drops queued extension UI when a tool change rebuilds the wrapper", () => {
@@ -748,7 +748,7 @@ test("keeps a newly sent user message at the top while its response starts", () 
   );
   const scrollEffectSource = source.slice(
     source.indexOf("useLayoutEffect(() => {\n    if (messages.length > 0)"),
-    source.indexOf("// Load model list"),
+    source.indexOf("// Load the model list with bounded retries"),
   );
 
   assert.match(streamUpdateSource, /!pendingScrollToUserRef\.current && isNearBottomRef\.current/);
@@ -815,7 +815,7 @@ test("sizes the floating-composer spacer without a React render", () => {
 test("keeps a detached viewport in place when streaming completes", () => {
   const scrollEffectSource = source.slice(
     source.indexOf("useLayoutEffect(() => {\n    if (messages.length > 0)"),
-    source.indexOf("// Load model list"),
+    source.indexOf("// Load the model list with bounded retries"),
   );
 
   assert.match(scrollEffectSource, /!agentRunningRef\.current && isNearBottomRef\.current[\s\S]*?scrollToBottom\("auto"\)/);

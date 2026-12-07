@@ -92,5 +92,5 @@ test("fits dialogs to their code blocks and lets the user maximize them (#947)",
 });
 
 test("shows a custom panel's lines whole instead of scrolling when they are wider than 920px (#947)", () => {
-  assert.match(customSource, /width: "max-content",\s+minWidth: "min\(920px, 100%\)",\s+maxWidth: "100%"/);
+  assert.match(customSource, /width: card \? "min\(920px, 100%\)" : "max-content",\s+minWidth: "min\(920px, 100%\)",\s+maxWidth: "100%"/);
 });

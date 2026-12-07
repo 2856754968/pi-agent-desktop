@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { createJiti } from "jiti";
 
-const { editableProfile } = await createJiti(import.meta.url).import("./agents-config-helpers.ts");
+const { editableProfile } = await createJiti(import.meta.url, { tsconfigPaths: true }).import("./agents-config-helpers.ts");
 const source = await readFile(new URL("./AgentsConfig.tsx", import.meta.url), "utf8");
 const confirmDangerSource = await readFile(new URL("./ConfirmDangerButton.tsx", import.meta.url), "utf8");
 const cssSource = await readFile(new URL("../app/settings.css", import.meta.url), "utf8");
