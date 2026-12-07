@@ -366,6 +366,24 @@ export function replaceLinksWithMarkdown(
 }
 
 /**
+ * The composer's height cap, as CSS. pi's TUI editor grows to 30% of the
+ * terminal's rows (5 lines at least); the composer grows to 30% of the
+ * viewport, never under 200 px. `--app-viewport-height` is the visual
+ * viewport's height while a phone keyboard is open, so there the cap stays
+ * 200 px. Auto-grow reads the box's resolved `max-height`, so this is the one
+ * place the cap is set.
+ */
+const COMPOSER_MAX_HEIGHT = "max(200px, calc(var(--app-viewport-height, 100dvh) * 0.3))";
+
+const COMPOSER_MIN_CAP = 200;
+
+function composerHeightCap(ta: HTMLTextAreaElement): number {
+  const view = ta.ownerDocument?.defaultView;
+  const cap = view ? Number.parseFloat(view.getComputedStyle(ta).maxHeight) : Number.NaN;
+  return Number.isFinite(cap) ? cap : COMPOSER_MIN_CAP;
+}
+
+/**
  * The height comes from the value, not from scrollHeight: a wrapped
  * placeholder counts toward scrollHeight too, so an empty box would grow to
  * its own hint's lines. Only typed text scrolls, so a placeholder that
@@ -381,7 +399,7 @@ export function autoGrowTextarea(ta: HTMLTextAreaElement): void {
   // it into view), or the capped height hides the caret again.
   const scrollTop = ta.scrollTop;
   ta.style.height = "auto";
-  ta.style.height = `${ta.value ? Math.min(ta.scrollHeight, 200) : ta.clientHeight}px`;
+  ta.style.height = `${ta.value ? Math.min(ta.scrollHeight, composerHeightCap(ta)) : ta.clientHeight}px`;
   ta.style.overflowY = ta.value && ta.scrollHeight > ta.clientHeight ? "auto" : "hidden";
   ta.scrollTop = scrollTop;
   // A re-wrap with no keystroke (the run's buttons narrowing the composer, a
@@ -1149,7 +1167,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         if (!ta) return;
         ta.focus();
         ta.style.height = "auto";
-        ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+        ta.style.height = `${Math.min(ta.scrollHeight, composerHeightCap(ta))}px`;
       });
     },
     replaceMessage(message: UserMessage) {
@@ -1177,7 +1195,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         if (!ta) return;
         ta.focus();
         ta.style.height = "auto";
-        ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+        ta.style.height = `${Math.min(ta.scrollHeight, composerHeightCap(ta))}px`;
       });
       return true;
     },
@@ -1198,7 +1216,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         ta.setSelectionRange(combined.length, combined.length);
         scrollTextareaCaretIntoView(ta);
         ta.style.height = "auto";
-        ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+        ta.style.height = `${Math.min(ta.scrollHeight, composerHeightCap(ta))}px`;
       });
     },
     rekeyDraft(previousKey: string, nextKey: string) {
@@ -1305,7 +1323,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         ta.setSelectionRange(ta.value.length, ta.value.length);
         scrollTextareaCaretIntoView(ta);
         ta.style.height = "auto";
-        ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+        ta.style.height = `${Math.min(ta.scrollHeight, composerHeightCap(ta))}px`;
       });
     },
     setText(text: string) {
@@ -1354,7 +1372,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         ta.setSelectionRange(pos, pos);
         ta.focus();
         ta.style.height = "auto";
-        ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+        ta.style.height = `${Math.min(ta.scrollHeight, composerHeightCap(ta))}px`;
       });
     },
     insertQuote(text: string) {
@@ -1378,7 +1396,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         ta.setSelectionRange(pos, pos);
         ta.focus();
         ta.style.height = "auto";
-        ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+        ta.style.height = `${Math.min(ta.scrollHeight, composerHeightCap(ta))}px`;
       });
     },
     addImages(files: File[]) {
@@ -1562,7 +1580,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       resizeTextarea();
     });
     observer.observe(ta);
-    return () => observer.disconnect();
+    window.addEventListener("resize", resizeTextarea);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", resizeTextarea);
+    };
   }, [resizeTextarea]);
 
   useEffect(() => {
@@ -1848,7 +1870,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       el.focus();
       el.setSelectionRange(newPos, newPos);
       el.style.height = "auto";
-      el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+      el.style.height = `${Math.min(el.scrollHeight, composerHeightCap(el))}px`;
     });
   }, [atQuery, value, setHashQuery]);
 
@@ -1910,7 +1932,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       area.focus();
       area.setSelectionRange(restoredText.length, restoredText.length);
       area.style.height = "auto";
-      area.style.height = `${Math.min(area.scrollHeight, 200)}px`;
+      area.style.height = `${Math.min(area.scrollHeight, composerHeightCap(area))}px`;
     });
   }, [setHashQuery, value]);
 
@@ -1926,7 +1948,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       ta.setSelectionRange(nextValue.length, nextValue.length);
       scrollTextareaCaretIntoView(ta);
       ta.style.height = "auto";
-      ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+      ta.style.height = `${Math.min(ta.scrollHeight, composerHeightCap(ta))}px`;
     });
   }, []);
 
@@ -2307,7 +2329,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const ta = textareaRef.current;
     if (!ta) return;
     ta.style.height = "auto";
-    ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+    ta.style.height = `${Math.min(ta.scrollHeight, composerHeightCap(ta))}px`;
   }, []);
 
   const handlePaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -3359,7 +3381,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
               lineHeight: 1.6,
               fontFamily: "inherit",
               minHeight: compact ? 96 : 24,
-              maxHeight: 200,
+              maxHeight: COMPOSER_MAX_HEIGHT,
               overflow: "auto",
             }}
           />
