@@ -705,16 +705,16 @@ export async function compressImageFile(file: File): Promise<{ data: string; mim
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
     const ctx = canvas.getContext("2d");
-    if (!ctx) return original();
+    if (!ctx) return await original();
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const data = canvas.toDataURL("image/jpeg", CLIENT_JPEG_QUALITY).split(",")[1];
     return data && data.length < Math.ceil(file.size / 3) * 4
       ? { data, mimeType: "image/jpeg" }
-      : original();
+      : await original();
   } catch {
-    return original();
+    return await original();
   } finally {
     bitmap.close();
   }

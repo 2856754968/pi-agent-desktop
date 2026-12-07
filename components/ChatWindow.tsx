@@ -1118,7 +1118,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     onLongLivedUiFeed(longLivedUiFeed);
     return () => onLongLivedUiFeed(null);
   }, [panel, longLivedUiFeed, onLongLivedUiFeed]);
-  const webCardSessionId = session?.id;
+  const webCardSessionId = commandSessionId ?? undefined;
   const webCards = useWebCards(webCardSessionId, messageCwd, webCardsRevision);
   const webCardContext = useMemo<WebCardContextValue | null>(() => (
     webCardSessionId && messageCwd && webCards.size > 0

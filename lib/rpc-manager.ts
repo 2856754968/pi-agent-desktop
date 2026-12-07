@@ -59,6 +59,9 @@ import {
 } from "./session-replacement";
 import { extensionUiTheme } from "./extension-ui-theme";
 import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal";
+import { readSubagentParentSessionId } from "./subagents";
+import { subagentPromptLoaderOptions } from "./subagent-prompt";
+import { refusal } from "./errors";
 import { rememberWebCards, resolveWebCardModule, resolveWebCards, WebPluginHost, type WebCard, type WebCardClaim, type WebCardModuleRef, type WebCardPlacement } from "./web-plugins";
 import { WEB_CARD_MAX_MESSAGE_CHARS } from "./web-card-shell";
 import {
@@ -432,6 +435,7 @@ export interface RpcSessionStartOptions {
   initialModel?: { provider: string; modelId: string };
   allowInitialModelFallback?: boolean;
   thinkingLevel?: ThinkingLevel;
+  parentModelRuntime?: ModelRuntime;
   /** Header `parentSession` of a brand-new session (ignored when opening a file). */
   parentSession?: string;
 }
@@ -2222,7 +2226,7 @@ export class AgentSessionWrapper {
         if (!model) {
           throw this.chatOnly && findDeferredModel(this.inner.modelRuntime as ModelRuntime, provider, modelId)
             ? chatOnlyExtensionModelError(provider, modelId)
-            : new Error(`Model not found: ${provider}/${modelId}`);
+            : refusal(`Model not found: ${provider}/${modelId}`, 400);
         }
         const previous = this.inner.model;
         // Reselecting an unchanged model writes nothing.
@@ -2377,7 +2381,7 @@ export class AgentSessionWrapper {
 
       case "set_session_name": {
         const name = (command.name as string | undefined)?.trim();
-        if (!name) throw new Error("Session name cannot be empty");
+        if (!name) throw refusal("Session name cannot be empty", 400);
         this.inner.setSessionName(name);
         invalidateSessionListCache();
         return null;
@@ -2644,7 +2648,7 @@ export class AgentSessionWrapper {
       }
 
         default:
-          throw new Error(`Unsupported command: ${type}`);
+          throw refusal(`Unsupported command: ${type}`, 400);
       }
     } finally {
       promptCounted();
@@ -3816,8 +3820,8 @@ const SUBAGENT_CONTROLLER = createSubagentController({
     registerRpcWrapper(wrapper);
     return wrapper;
   },
-  reopenSession: async (sessionId, sessionFile) =>
-    (await startRpcSession(sessionId, sessionFile, undefined)).session,
+  reopenSession: async (sessionId, sessionFile, options) =>
+    (await startRpcSession(sessionId, sessionFile, undefined, options)).session,
   resolveSessionPath,
   invalidateSessionList: invalidateSessionListCache,
   isBuiltInSubagentsEnabled,
@@ -3987,7 +3991,7 @@ export async function setRpcSessionTools(
     if (!existsSync(sessionFile)) {
       invalidateSessionPathCache(sessionId);
       invalidateSessionListCache();
-      throw Object.assign(new Error("Session not found"), { status: 404 });
+      throw refusal("Session not found", 404);
     }
     const manager = SessionManager.open(sessionFile, undefined);
     if (isChatWorkspacePath(manager.getCwd())) {
@@ -4492,7 +4496,7 @@ export async function startRpcSession(
     if (!existsSync(sessionFile)) {
       invalidateSessionPathCache(sessionId);
       invalidateSessionListCache();
-      throw Object.assign(new Error("Session not found"), { status: 404 });
+      throw refusal("Session not found", 404);
     }
     sessionManager = SessionManager.open(sessionFile, undefined);
   } else {
@@ -4521,6 +4525,9 @@ export async function startRpcSession(
   if (hasPersistedSubagentSnapshot && !subagentResources) {
     throw new Error("Invalid subagent resource snapshot");
   }
+  const parentId = subagentResources ? readSubagentParentSessionId(sessionEntries) : null;
+  const parent = parentId ? getRegistry().get(parentId) : undefined;
+  const parentModelRuntime = subagentResources ? options.parentModelRuntime ?? (parent?.isAlive() ? parent.inner.modelRuntime as ModelRuntime : undefined) : undefined;
   const persistedToolNames = subagentResources
     ? undefined
     : readSessionToolSelection(sessionEntries);
@@ -4621,14 +4628,14 @@ export async function startRpcSession(
           codemode: subagentResources.codemode === true,
         })
       : undefined;
+    const subagentExactPrompt = subagentResources?.exactSystemPrompt ?? (chatOnly ? subagentResources?.appendSystemPrompt[0] ?? "" : undefined);
     const skillsBinding = subagentResources ? createSubagentSkillsBinding({
       loadSkills: subagentResources.loadSkills,
       skills: subagentResources.skills,
-      exactSystemPrompt: subagentResources.exactSystemPrompt
-        ?? (chatOnly ? subagentResources.appendSystemPrompt[0] ?? "" : undefined),
+      exactSystemPrompt: subagentExactPrompt,
     }) : undefined;
     const subagentExtensionFactories = [
-      llamaCppExtension,
+      ...(parentModelRuntime ? [] : [llamaCppExtension]),
       ...(subagentCodemode ? [subagentCodemode] : []),
       ...(subagentMcp && subagentResources
         ? [...subagentMcp.extensions, createSubagentMcpPolicyExtension(() => subagentResources)]
@@ -4638,6 +4645,7 @@ export async function startRpcSession(
     const extensionEvents = createEventBus();
     const webPlugins = new WebPluginHost(extensionEvents);
     const services = await createAgentSessionServices({
+      ...(parentModelRuntime ? { modelRuntime: parentModelRuntime } : {}),
       cwd: sessionCwd,
       agentDir,
       settingsManager,
@@ -4646,16 +4654,7 @@ export async function startRpcSession(
             ...subagentExtensionLoaderOptions(subagentResources, configuredPackageRoots(sessionCwd, agentDir, settingsManager)),
             ...skillsBinding!.loaderOptions,
             extensionFactories: subagentExtensionFactories,
-            noPromptTemplates: true,
-            noThemes: true,
-            noContextFiles: true,
-            ...(chatOnly
-              ? {
-                  systemPrompt: " ",
-                  systemPromptOverride: () => undefined,
-                }
-              : {}),
-            appendSystemPrompt: subagentResources.appendSystemPrompt,
+            ...subagentPromptLoaderOptions({ appendSystemPrompt: subagentResources.appendSystemPrompt, exactSystemPrompt: subagentExactPrompt }),
           }
         : chatWorkspace
           ? {

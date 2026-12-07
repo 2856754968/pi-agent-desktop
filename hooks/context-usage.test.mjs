@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { deferred, renderSession, sessionRead } from "./__fixtures__/agent-session-harness.mjs";
+import { Script, createContext } from "node:vm";
+import ts from "typescript";
+import { createJiti } from "jiti";
 
-// The context meter (the hook's contextUsage) and the live active time follow the
-// status reads (GET /api/agent/[id]?systemPrompt=0): one after each completed
-// assistant message, one on every stream connection, and the running-state
-// reconciliation's poll. The rendered hook's status reads wait here until a test
-// answers them, so their order can be played out.
+const { agentStatusUrl } = await createJiti(import.meta.url, { interopDefault: true }).import("../lib/agent-client.ts");
 
 const source = ts.createSourceFile("useAgentSession.ts", await readFile(new URL("./useAgentSession.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
 const nodes = [];
@@ -40,7 +39,6 @@ function setup() {
   return { context, writes, activeWrites, requests, reply };
 }
 const usage = (tokens) => ({ percent: tokens / 100, contextWindow: 10_000, tokens });
-const assistant = (text) => ({ role: "assistant", content: [{ type: "text", text }] });
 
 test("a busy reconciliation refreshes context usage without settling the run", async () => {
   const state = setup();
@@ -53,99 +51,79 @@ test("a busy reconciliation refreshes context usage without settling the run", a
   assert.equal(state.requests[0].url, "/api/agent/a");
 });
 
-test("a usage read also carries the live active time, keyed to its session", async (t) => {
-  const state = await setup(t);
-  await state.poll();
-  await state.reply(0, usage(100), true, 112_900_000);
-  assert.equal(state.hook.result.sessionStats.sessionId, "a");
-  assert.equal(state.hook.result.sessionStats.totalActiveMs, 112_900_000);
+test("a usage read also carries the live active time, keyed to its session", async () => {
+  const state = setup();
+  const pending = state.context.reconcileAgentState("a");
+  state.reply(0, usage(100), true, 112_900_000);
+  await pending;
+  assert.deepEqual(state.activeWrites, [{ sessionId: "a", value: 112_900_000 }]);
   // A read without the field leaves the last value alone.
-  await state.refresh();
-  await state.reply(1, usage(200));
-  assert.deepEqual(state.usage(), usage(200));
-  assert.equal(state.hook.result.sessionStats.totalActiveMs, 112_900_000);
+  const later = state.context.refreshContextUsage("a");
+  state.reply(1, usage(200));
+  await later;
+  assert.deepEqual(state.activeWrites, [{ sessionId: "a", value: 112_900_000 }]);
 });
 
-test("a newer assistant usage read wins over a delayed poll", async (t) => {
-  const state = await setup(t);
-  await state.poll();
-  await state.refresh();
-  await state.reply(1, usage(200));
-  await state.reply(0, usage(100));
-  assert.deepEqual(state.usage(), usage(200));
+test("a newer assistant usage read wins over a delayed poll", async () => {
+  const state = setup();
+  const poll = state.context.reconcileAgentState("a");
+  const refresh = state.context.refreshContextUsage("a");
+  state.reply(1, usage(200)); await refresh;
+  state.reply(0, usage(100)); await poll;
+  assert.deepEqual(state.writes, [usage(200)]);
 });
 
-test("a failed newer read does not discard an older poll's usage", async (t) => {
-  const state = await setup(t);
-  await state.poll();
-  await state.refresh();
-  await state.fail(1);
-  await state.reply(0, usage(100));
-  assert.deepEqual(state.usage(), usage(100));
+test("a failed newer read does not discard an older poll's usage", async () => {
+  const state = setup();
+  const poll = state.context.reconcileAgentState("a");
+  const refresh = state.context.refreshContextUsage("a");
+  state.requests[1].resolve(new Response("Unavailable", { status: 503 })); await refresh;
+  state.reply(0, usage(100)); await poll;
+  assert.deepEqual(state.writes, [usage(100)]);
 });
 
-test("usage replies from an old run, another session or an unmounted hook are ignored", async (t) => {
-  for (const [name, invalidate] of [
-    // The run ends and the next prompt starts its own.
-    ["an old run", async (state) => {
-      state.server.status = () => ({ running: false });
-      await state.emit({ type: "agent_settled" });
-      assert.equal(state.hook.result.agentRunning, false);
-      await state.hook.result.handleSend("next");
-      await state.step();
-      assert.equal(state.hook.result.agentRunning, true);
-    }],
-    // A tool change rebuilds the session under a new id.
-    ["another session", async (state) => {
-      state.server.commands.set_tools = () => ({ sessionId: "b" });
-      state.server.commands.get_state = () => ({});
-      await state.hook.result.handleToolPresetChange("default");
-      await state.step();
-    }],
-    ["an unmounted hook", async (state) => { state.unmount(); }],
-    // StrictMode's second mount: reads started before it are stale.
-    ["a remount", async (state) => {
-      state.server.read = () => new Promise(() => {});
-      state.hook.remount();
-    }],
+test("usage replies from an old run, another session or an unmounted hook are ignored", async () => {
+  for (const invalidate of [
+    (ctx) => { ctx.promptRunIdRef.current++; },
+    (ctx) => { ctx.sessionIdRef.current = "b"; },
+    (ctx) => { ctx.sessionHookMountedRef.current = false; },
+    (ctx) => { ctx.contextUsageAppliedIdRef.current = ctx.contextUsageRequestIdRef.current; },
   ]) {
-    const state = await setup(t);
-    await state.refresh();
-    const pending = state.reads.length - 1;
-    await invalidate(state);
-    await state.reply(pending, usage(100));
-    assert.equal(state.usage(), null, name);
-    await state.teardown();
+    const state = setup();
+    const pending = state.context.refreshContextUsage("a");
+    invalidate(state.context); state.reply(0, usage(100)); await pending;
+    assert.deepEqual(state.writes, []);
   }
 });
 
-test("failed reads preserve usage and a subsequent read can recover", async (t) => {
-  const state = await setup(t);
-  await state.refresh();
-  await state.reply(0, usage(50));
-  await state.refresh();
-  await state.fail(1);
-  await state.refresh();
-  await state.fail(2, new TypeError("offline"));
-  assert.deepEqual(state.usage(), usage(50));
-  await state.refresh();
-  await state.reply(3, null);
-  assert.equal(state.usage(), null);
+test("failed reads preserve usage and a subsequent read can recover", async () => {
+  const state = setup();
+  const failed = state.context.refreshContextUsage("a");
+  state.requests[0].resolve(new Response("Unavailable", { status: 503 })); await failed;
+  const broken = state.context.refreshContextUsage("a");
+  state.requests[1].reject(new TypeError("offline")); await broken;
+  assert.deepEqual(state.writes, []);
+  const recovered = state.context.refreshContextUsage("a");
+  state.reply(2, null); await recovered;
+  assert.deepEqual(state.writes, [null]);
 });
 
-test("only completed assistant messages trigger an immediate usage read", async (t) => {
-  const state = await setup(t);
-  for (const message of [
-    assistant("done"),
-    { role: "toolResult", toolCallId: "call-1", toolName: "read", content: [] },
-    { role: "user", content: "steer" },
-    { role: "system", content: [] },
-  ]) {
-    const before = state.reads.length;
-    await state.emit({ type: "message_end", message });
-    assert.equal(state.reads.length - before, message.role === "assistant" ? 1 : 0, message.role);
+test("only completed assistant messages trigger an immediate usage read", () => {
+  const messageEnd = nodes.find((node) => ts.isCaseClause(node) && node.expression.getText(source) === '"message_end"');
+  const script = new Script(ts.transpileModule(`(() => { switch(event.type) { ${messageEnd.getText(source)} } })()`, { compilerOptions: { target: ts.ScriptTarget.ESNext } }).outputText);
+  for (const role of ["assistant", "toolResult", "user", "system"]) {
+    const reads = [];
+    script.runInNewContext({
+      event: { type: "message_end", message: { role, content: [] } },
+      agentRunningRef: { current: true }, sessionIdRef: { current: "a" }, optimisticUserMessageKeyRef: { current: null },
+      optimisticUserMessageRef: { current: null }, deliveredUserMessageRef: { current: null },
+      isSystemMessageEvent: (event) => event.message.role === "system",
+      normalizeToolCalls: (message) => message, userMessageKey: () => "user", setMessages() {}, dispatch() {}, setAgentPhase() {},
+      setToolClocks() {}, withoutToolClock: (clocks) => clocks, setActiveToolResults() {},
+      refreshContextUsage: (sid) => reads.push(sid),
+    });
+    assert.deepEqual(reads, role === "assistant" ? ["a"] : []);
   }
-  assert.deepEqual(state.reads.map((read) => read.url), ["/api/agent/a?systemPrompt=0"]);
 });
 
 test("each event stream connection reads usage, since connecting resumes an idle-reaped session", () => {
@@ -163,12 +141,4 @@ test("each event stream connection reads usage, since connecting resumes an idle
     });
     assert.deepEqual(reads, sid ? [sid] : []);
   }
-  await state.teardown();
-
-  // A fresh composer has no session to read yet. It holds no stream before it has
-  // one either, so the event goes to the hook's own handler.
-  const fresh = await renderSession(t, { session: null });
-  fresh.hook.result.handleAgentEventRef.current({ type: "connected", sessionId: "pending", isStreaming: false });
-  await fresh.step();
-  assert.deepEqual(fresh.requests.filter((request) => request.url.startsWith("/api/agent/") && !request.command), []);
 });

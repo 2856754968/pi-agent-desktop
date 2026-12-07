@@ -38,13 +38,22 @@ export async function GET(req: Request) {
     let worktrees: Awaited<ReturnType<typeof listWorktrees>> = [];
     let currentWorktreePath: string | null = null;
     let isGit = true;
+    let removedWorktree = false;
     try {
       // For a removed-worktree cwd (session of a deleted worktree), fall back
       // to the inferred project root so the switcher still shows the project.
       worktrees = await listWorktrees(existsSync(cwd) ? cwd : project.projectRoot);
       currentWorktreePath = findCurrentWorktreePath(worktrees, cwd);
+      removedWorktree = project.isWorktree && !currentWorktreePath;
     } catch {
       isGit = false;
+      if (project.isWorktree) {
+        try {
+          const registered = await listWorktrees(project.projectRoot);
+          removedWorktree = !findCurrentWorktreePath(registered, cwd);
+          if (removedWorktree) { worktrees = registered; isGit = true; }
+        } catch { /* The repository could not confirm the removal. */ }
+      }
     }
     // Every listed path is a git-verified worktree of this project; allow the
     // file explorer to browse them even before they have any session (the
@@ -71,6 +80,7 @@ export async function GET(req: Request) {
       isGit,
       isTopLevel: project.isTopLevel,
       currentWorktreePath,
+      ...(removedWorktree ? { removedWorktree: true } : {}),
       worktrees,
       ...(includeBranches ? { branches, remoteBranches } : {}),
     });

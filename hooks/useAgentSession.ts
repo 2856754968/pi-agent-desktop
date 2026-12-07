@@ -3184,9 +3184,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   useEffect(() => {
     sessionHookMountedRef.current = true;
     sessionOpenLoadRef.current = null;
+    setCommandSessionId(session?.id ?? null);
     if (session) {
       sessionIdRef.current = session.id;
-      setCommandSessionId(session.id);
       // Snapshot fast path: show the cached history window immediately, then
       // run the normal forced read in the background as the freshness check.
       // Only the settled history fields are restored — no streaming, queue, or

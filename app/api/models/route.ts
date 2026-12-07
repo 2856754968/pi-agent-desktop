@@ -148,7 +148,8 @@ export async function GET(req: Request) {
     // Every chat folder gets the same list (same chat policy, no project config), so they
     // share the chat root's entry instead of a cold load for each chat opened.
     const cacheKey = isChatFolderPath(cwd) ? chatWorkspaceDir() : cwd;
-    return Response.json(await loadModelsWithCache(cacheKey, () => loadModels(cwd)));
+    const data = await loadModelsWithCache(cacheKey, () => loadModels(cwd));
+    return Response.json(missingCwd ? { ...data, missingCwd } : data);
   } catch {
     const data = withSafeModelLoadFailure(EMPTY_MODELS);
     return Response.json(missingCwd ? { ...data, missingCwd } : data);

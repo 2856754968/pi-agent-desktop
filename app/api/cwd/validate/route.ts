@@ -1,3 +1,5 @@
+import { cwdMissingBody } from "@/lib/missing-cwd";
+import { errorMessage } from "@/lib/errors";
 import { NextResponse } from "next/server";
 import { readdirSync, statSync, type Stats } from "fs";
 import { userHome } from "@/lib/user-home";
@@ -49,7 +51,9 @@ export async function POST(req: Request) {
       if (isPermissionError(error)) {
         return NextResponse.json({ error: directoryPermissionMessage(cwd) }, { status: 403 });
       }
-      return NextResponse.json({ error: `Directory does not exist: ${cwd}` }, { status: 400 });
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return NextResponse.json(cwdMissingBody(cwd), { status: 400 });
+      return NextResponse.json({ error: errorMessage(error) }, { status: 400 });
     }
 
     if (!stat.isDirectory()) {

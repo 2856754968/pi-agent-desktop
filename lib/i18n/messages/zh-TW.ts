@@ -5,6 +5,8 @@ export const zhTWLocale: LocalePlugin = {
   id: "zh-TW",
   label: "繁體中文",
   messages: {
+    "chat.selectionActions": "??????",
+    "history.label": "??????",
     "common.ok": "確定",
     "common.language": "語言",
     "common.models": "模型",

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { DARK_THEMES, LIGHT_THEMES } from "../lib/theme.ts";
+import { THEME_OPTIONS, isDarkTheme } from "../lib/theme.ts";
+const themes = THEME_OPTIONS.map(({ id }) => id).filter(id => id !== "auto");
 
 // Status text (--danger / --warning / --success) and a diff's changed lines must read in
 // every theme: WCAG AA (4.5:1) on the surfaces they sit on, and a changed line's text on
@@ -45,7 +46,7 @@ function matchSpecificity(selector, theme, dark) {
 }
 
 function themeVariables(theme) {
-  const dark = DARK_THEMES.includes(theme);
+  const dark = isDarkTheme(theme);
   const matched = [];
   RULES.forEach((rule, order) => {
     const specificity = Math.max(-1, ...rule.selectors.map((selector) => matchSpecificity(selector, theme, dark) ?? -1));
@@ -89,7 +90,7 @@ function contrast(a, b) {
 const SURFACES = ["bg", "bg-panel", "tool-bg", "assistant-bg"];
 const DIFF_TINTS = { danger: "diff-removed-bg", success: "diff-added-bg" };
 
-for (const theme of [...LIGHT_THEMES, ...DARK_THEMES]) {
+for (const theme of themes) {
   test(`${theme}: status colors and diff lines meet WCAG AA`, () => {
     const variables = themeVariables(theme);
     for (const status of ["danger", "warning", "success"]) {

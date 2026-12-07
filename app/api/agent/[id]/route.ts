@@ -4,7 +4,7 @@ import { startRpcSession, getRpcSession, setRpcSessionTools } from "@/lib/rpc-ma
 import { getComposerQueueVersion, getPendingComposerMessages } from "@/lib/composer-queue";
 import { cwdMissingBody, missingCwdFromBody } from "@/lib/missing-cwd";
 import { EXTENSION_REPORTED_CODE } from "@/lib/agent-client";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, httpErrorStatus, refusal } from "@/lib/errors";
 import { isComposerSubmissionId, readComposerReceipt, recordComposerReceipt, type ComposerReceipt } from "@/lib/composer-receipts";
 
 // POST /api/agent/[id] - Send a command to an existing session
@@ -32,7 +32,7 @@ export async function POST(
   };
 
   try {
-    const body = await req.json() as { type: string; [key: string]: unknown };
+    const body = await req.json().catch(() => { throw refusal("Request body must be JSON", 400); }) as { type: string; [key: string]: unknown };
     commandType = typeof body.type === "string" ? body.type : undefined;
     if ((body.type === "prompt" || body.type === "queue_composer") && isComposerSubmissionId(body.composerSubmissionId)) {
       submissionId = body.composerSubmissionId;
@@ -42,7 +42,7 @@ export async function POST(
       requestedToolNames !== undefined
       && (!Array.isArray(requestedToolNames) || requestedToolNames.some((name) => typeof name !== "string"))
     ) {
-      throw new Error("toolNames must be an array of strings");
+      throw refusal("toolNames must be an array of strings", 400);
     }
     const toolNames = requestedToolNames as string[] | undefined;
 
@@ -75,13 +75,12 @@ export async function POST(
   } catch (error) {
     // Read by its fields: the wrapper that threw may come from another route's bundle.
     const missingCwd = missingCwdFromBody(error);
-    const status = (error as { status?: number })?.status;
     return NextResponse.json({
       error: errorMessage(error),
       ...(missingCwd ? cwdMissingBody(missingCwd) : {}),
       ...((error as { code?: unknown } | null)?.code === EXTENSION_REPORTED_CODE ? { code: EXTENSION_REPORTED_CODE } : {}),
       ...rejection(),
-    }, { status: status === 404 ? status : 500 });
+    }, { status: httpErrorStatus(error) });
   }
 }
 

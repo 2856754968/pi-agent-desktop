@@ -1866,6 +1866,7 @@ export const enLocale: LocalePlugin = {
   id: "en",
   label: "English",
   messages: {
+    ...enMessages,
     "common.ok": "OK",
     "common.language": "Language",
     "common.models": "Models",

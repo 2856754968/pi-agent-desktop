@@ -1,4 +1,4 @@
-import { inlineImageData } from "@/lib/image-content";
+import { inlineImageData } from "./image-content";
 import type { AgentMessage, UserMessage } from "./types";
 import type { ChatDraftImage } from "./draft-store";
 import { MAX_ATTACHED_IMAGES, isBase64ImageWithinLimits } from "./image-attachments";
