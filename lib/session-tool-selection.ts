@@ -1,6 +1,5 @@
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { PRESET_FULL } from "./tool-presets";
-import type { SessionEntry } from "./types";
 
 export const TOOL_SELECTION_TYPE = "pi-web:tool-selection";
 
@@ -39,7 +38,7 @@ function parseToolSelectionData(data: unknown): string[] | typeof CLEARED | unde
  * selection of its own - legacy sessions, sessions created without an override, and
  * sessions explicitly returned to the configured defaults all resolve that way.
  */
-export function readSessionToolSelection(entries: readonly SessionEntry[]): string[] | undefined {
+export function readSessionToolSelection(entries: readonly { type: string; customType?: string; data?: unknown }[]): string[] | undefined {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index];
     if (entry.type !== "custom" || entry.customType !== TOOL_SELECTION_TYPE) continue;
