@@ -11,7 +11,9 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "crypto";
-import { existsSync, writeFileSync } from "fs";
+import { existsSync } from "fs";
+import { dirname } from "path";
+import { writeUnflushedSession } from "./session-file-write";
 import { cacheSessionPath, invalidateSessionListCache } from "./session-reader";
 import { readSessionToolSelection } from "./session-tool-selection";
 import type { AgentSessionLike, NavigateTreeOptions } from "./pi-types";
@@ -67,7 +69,7 @@ export function writeForkedSession(
   const sessionManager = inner.sessionManager;
   const currentSessionFile = inner.sessionFile;
   if (!currentSessionFile) throw new Error("Persisted session is missing a session file");
-  const sessionDir = sessionManager.getSessionDir();
+  const sessionDir = dirname(currentSessionFile);
   let newSessionFile: string;
   let forkedManager: SessionManager;
 
@@ -86,13 +88,8 @@ export function writeForkedSession(
     newSessionFile = forkedPath;
   }
 
-  if (!existsSync(newSessionFile)) {
-    const header = forkedManager.getHeader();
-    if (!header) throw new Error("Forked session is missing a session header");
-    const content = [header, ...forkedManager.getEntries()]
-      .map((forkedEntry) => JSON.stringify(forkedEntry))
-      .join("\n") + "\n";
-    writeFileSync(newSessionFile, content, { encoding: "utf8", flag: "wx" });
+  if (!existsSync(newSessionFile) && !writeUnflushedSession(forkedManager, newSessionFile)) {
+    throw new Error("Forked session is missing a session header");
   }
 
   const newSessionId = forkedManager.getSessionId();

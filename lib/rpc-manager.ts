@@ -3,11 +3,13 @@ import { createAgentSessionFromServices, createAgentSessionServices, createEvent
 import { subscribePiSubagentActivity } from "./pi-subagent-activity";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
-import { existsSync, statSync, writeFileSync } from "fs";
+import { existsSync, statSync } from "fs";
+import { dirname } from "path";
 import { isDeepStrictEqual } from "util";
 import { validateAgentImages } from "./image-attachments";
 import { userImageDisplayText, userMessageImageCount } from "./user-image-display";
 import { cwdMissingError } from "./missing-cwd";
+import { writeUnflushedSession } from "./session-file-write";
 import { invalidateModelsCache } from "./models-cache";
 import { invalidateModelRuntimeWithExtensions } from "./model-runtime";
 import { llamaCppExtension } from "./pi-sdk-internals";
@@ -1679,14 +1681,7 @@ export class AgentSessionWrapper {
     const manager = this.inner.sessionManager;
     const sessionFile = manager.getSessionFile();
     if (!sessionFile || existsSync(sessionFile)) return;
-
-    const header = manager.getHeader();
-    if (!header) return;
-
-    const content = [header, ...manager.getEntries()]
-      .map((entry) => JSON.stringify(entry))
-      .join("\n") + "\n";
-    writeFileSync(sessionFile, content, { encoding: "utf8", flag: "wx" });
+    if (!writeUnflushedSession(manager, sessionFile)) return;
 
     // Pi delays the first flush until a user or assistant message exists.
     // A leading shell command is neither, so mark this SDK manager as
@@ -2212,7 +2207,7 @@ export class AgentSessionWrapper {
         if (!sessionManager.getEntry(entryId)) throw new Error("Invalid entry ID for forking");
         if (!existsSync(currentSessionFile)) throw new Error(UNSAVED_SESSION_FORK_ERROR);
 
-        const sessionDir = sessionManager.getSessionDir();
+        const sessionDir = dirname(currentSessionFile);
         const sourceManager = SessionManager.open(currentSessionFile, sessionDir);
         const forkedPath = sourceManager.createBranchedSession(entryId);
         if (!forkedPath) throw new Error("Failed to create forked session");
@@ -2247,7 +2242,7 @@ export class AgentSessionWrapper {
         }
 
         return this.withSessionReplacement("clone", async () => {
-          const sessionDir = sessionManager.getSessionDir();
+          const sessionDir = dirname(currentSessionFile);
           const sourceManager = SessionManager.open(currentSessionFile, sessionDir);
           const clonedPath = sourceManager.createBranchedSession(leafId);
           if (!clonedPath || !existsSync(clonedPath)) throw new Error("Failed to clone current session branch");

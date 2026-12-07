@@ -2375,6 +2375,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // appends to. Switching only the view would render the live run under
     // another branch, so the switch waits for the run like the server does.
     if (bashRunningRef.current || agentRunningRef.current || isCompacting || branchSummaryHolds(branchSummarySessionIdRef.current, sessionIdRef.current)) return;
+    if (leafId === activeLeafIdRef.current) return;
     if (options?.summarize && leafId) {
       await summarizeAndNavigate(leafId, options.customInstructions);
       return;
