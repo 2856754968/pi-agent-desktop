@@ -1050,7 +1050,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     const spacer = composerOverlaySpacerRef.current;
     const region = chatContentRegionRef.current;
     const container = scrollContainerRef.current;
-    if (isEmptyNew || !composer || !spacer || !region || !container) return;
+    if (loading || error || isEmptyNew || !composer || !spacer || !region || !container) return;
     let applied = -1;
     const apply = () => {
       const next = Math.ceil(composer.getBoundingClientRect().height);
@@ -1071,7 +1071,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       observer?.disconnect();
       region.style.removeProperty("--chat-composer-inset");
     };
-  }, [isEmptyNew, scrollContainerRef]);
+  }, [error, isEmptyNew, loading, scrollContainerRef]);
 
   const hasStreamingContent = Boolean(streamState.streamingMessage?.content.length);
   const messageCwd = chatOnly ? chatFolderCwd : session?.cwd ?? newSessionCwd ?? undefined;
