@@ -181,7 +181,7 @@ jobs:
             - Scheduled tasks no longer run twice or get rejected around daylight-saving changes.
             - An `mcp.json` saved with a UTF-8 BOM now loads, and secret values inside JSON arguments are masked.
 
-            Bundled components: pi 1.8.0, pi-web 0.15.0 with upstream fixes through 0.21.0.
+            Bundled components: pi 1.8.0, pi-web 0.21.0.
 
             ---
 
