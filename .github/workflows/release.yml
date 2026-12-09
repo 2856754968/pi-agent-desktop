@@ -159,53 +159,55 @@ jobs:
           tagName: v__VERSION__
           releaseName: pi-agent-desktop v__VERSION__
           releaseBody: |
-            ## Pi Agent Desktop 0.8.9
+            ## Pi Agent Desktop 0.9.0
+
+            ### New
+
+            - **Line links.** A chat link such as `src/app.ts:42`, `:42:7` or `:10-20` opens the file at those lines, centred and highlighted, loading more of a large file if needed.
+            - **Right-to-left text.** Persian, Arabic and Hebrew replies and drafts read in their own direction, while code, formulas and URLs stay left-to-right.
+            - **Stop keeps queued messages.** Stopping a run puts messages still waiting in pi's queue back into the composer, and the cut-off reply is marked "Stopped".
 
             ### Improved
 
-            - **Faster session search.** Repeat full-text searches across sessions take milliseconds instead of re-reading every session file.
-            - **Lighter background windows.** A window hidden for 30 seconds releases its session's idle event stream and file watches, and reconnects when you come back.
+            - Extensions behave as in pi's terminal UI: `setEditorText` replaces the draft and `pasteToEditor` inserts at the caret, `ctx.shutdown()` ends the session, a dialog asked at session start no longer blocks it, messages an extension sends between runs appear, and a failed extension load is reported.
+            - Subagents: a background child's report reaches a running parent, a child uses its parent's project trust and model runtime, a Read-only session refuses write-capable children, and append-mode profiles load `AGENTS.md` / `CLAUDE.md`.
+            - Large projects: Git status and file scans stop when replaced, avoid `.git/index.lock`, and clicking a changed file asks Git about that file only.
+            - `read`, `edit`, `write` and `ls` cards show your home folder as `~`.
 
             ### Fixed
 
-            - Pinned and archived sessions, chats and projects are now saved by the app instead of in browser storage, so they no longer disappear when the desktop app starts on a different port (for example after a Homebrew upgrade). Pinning and archiving now exclude each other.
-            - Drafts typed in two tabs no longer overwrite each other; each session keeps its own draft.
-            - Session search now finds messages that contain Unicode line separators.
-            - The model list no longer briefly shows only built-in models right after a catalog refresh.
-            - Linux: pasting an image falls back to the system clipboard.
-            - Scripted HTML file previews that use storage work again.
-            - A fence line with text after it (such as ```` ```js ````) inside a code block no longer ends the block early.
-            - Scheduled tasks whose day of month is `*` no longer fail to compute their last run in months shorter than 31 days.
-            - Secrets in `;name=value` parameters of MCP server URLs are now masked.
-            - Windows: paths can no longer use `..` to climb above a drive or network-share root.
-            - Dependency security update (minimatch).
+            - Security: child processes (git, npm, npx, PowerShell) no longer inherit the web password or server variables; uploads into `.git` folders are refused; project subagent profiles load only in trusted folders; web password attempts are throttled; pages refuse to be framed by other sites.
+            - Terminal escape codes a model writes into a reply no longer show as garbage.
+            - Scheduled tasks no longer run twice or get rejected around daylight-saving changes.
+            - An `mcp.json` saved with a UTF-8 BOM now loads, and secret values inside JSON arguments are masked.
 
-            Bundled components: pi 1.7.0, pi-web 0.15.0.
+            Bundled components: pi 1.8.0, pi-web 0.15.0 with upstream fixes through 0.21.0.
 
             ---
 
-            ## Pi Agent Desktop 0.8.9
+            ## Pi Agent Desktop 0.9.0
+
+            ### 新增
+
+            - **行号链接。** 聊天里的 `src/app.ts:42`、`:42:7`、`:10-20` 这类链接会打开文件并跳到对应行，居中高亮；大文件会自动加载到那一行。
+            - **从右到左文字。** 波斯语、阿拉伯语、希伯来语的回复和输入按各自方向显示，代码、公式和网址保持从左到右。
+            - **停止保留排队。** 停止运行时，pi 队列里还在等待的消息会放回输入框，被打断的回复标注「已中止」。
 
             ### 改进
 
-            - **会话搜索更快。** 重复的跨会话全文搜索只需几毫秒，不再每次重读所有会话文件。
-            - **后台更省资源。** 窗口隐藏 30 秒后会释放当前会话的空闲事件流和文件监听，回到窗口时自动重连。
+            - 扩展行为与 pi 终端界面一致：`setEditorText` 替换草稿、`pasteToEditor` 在光标处插入，`ctx.shutdown()` 会结束会话，会话开始时弹出的对话框不再卡住启动，扩展在两次运行之间发的消息会显示，扩展加载失败会提示。
+            - 子代理：后台子代理的结果能送达正在运行的父会话；子代理沿用父会话的项目信任和模型；只读会话拒绝可写的子代理；追加模式的配置会加载 `AGENTS.md` / `CLAUDE.md`。
+            - 大项目：被替换的 Git 状态和文件扫描会停止，不再占用 `.git/index.lock`；点击改动文件时只查询该文件。
+            - `read`、`edit`、`write`、`ls` 工具卡片里的主目录显示为 `~`。
 
             ### 修复
 
-            - 置顶和存档的会话、Chat 与项目改由应用保存，不再放在浏览器存储里，桌面版换用其他端口启动时（例如 Homebrew 升级后）不会再丢失。置顶与存档现在互斥。
-            - 两个标签页里的草稿不再互相覆盖，每个会话各自保存草稿。
-            - 会话搜索能找到包含 Unicode 行分隔符的消息。
-            - 刷新模型目录后，模型列表不再短暂只显示内置模型。
-            - Linux：粘贴图片时会回退到系统剪贴板。
-            - 使用存储的脚本型 HTML 文件预览恢复正常。
-            - 代码块内带后续文字的围栏行（如 ```` ```js ````）不再提前结束代码块。
-            - 日期字段为 `*` 的定时任务，在不足 31 天的月份里计算上次运行时间不再出错。
-            - MCP 服务器 URL 中 `;name=value` 形式的参数里的密钥现在会被遮盖。
-            - Windows：路径不能再用 `..` 越过盘符或网络共享根目录。
-            - 依赖安全更新（minimatch）。
+            - 安全：git、npm、npx、PowerShell 子进程不再继承网页密码和服务器环境变量；拒绝上传到 `.git` 目录；项目里的子代理配置只在受信任文件夹中加载；网页密码尝试会限速；页面拒绝被其他网站嵌入。
+            - 模型写进回复的终端控制符不再显示成乱码。
+            - 定时任务在夏令时切换前后不再重复运行或被误判为无效。
+            - 带 UTF-8 BOM 的 `mcp.json` 可以正常读取，JSON 参数里的密钥会被遮盖。
 
-            内置组件版本：pi 1.7.0、pi-web 0.15.0。
+            内置组件版本：pi 1.8.0、pi-web 0.21.0。
           releaseDraft: true
           prerelease: false
           uploadUpdaterJson: true

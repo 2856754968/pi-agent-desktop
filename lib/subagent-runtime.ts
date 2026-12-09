@@ -37,6 +37,7 @@ import type { DebugParentNotification, DebugSubagentRun } from "./debug-types";
 import { buildSubagentPromptPlan, subagentPromptLoaderOptions } from "./subagent-prompt";
 import { createSubagentSkillsBinding } from "./subagent-skills";
 import { appendSubagentInputFiles, loadSubagentInputFiles, subagentInputLimits } from "./subagent-input";
+import { isChatWorkspacePath } from "./chat-workspace";
 import { getProjectTrustStatus } from "./project-trust";
 import { createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
 import type { McpHost } from "./mcp-host";
@@ -856,6 +857,7 @@ export function createSubagentController(
             appendSystemPrompt,
             exactSystemPrompt: promptPlan.exactSystemPrompt,
           }),
+          ...(isChatWorkspacePath(childCwd, agentDir) ? { noContextFiles: true } : {}),
         },
       });
 

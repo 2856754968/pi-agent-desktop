@@ -13,9 +13,11 @@ import { useMessageMotion } from "@/hooks/useMessageMotion";
 import { useChatEffect } from "@/hooks/useChatEffects";
 import { useProcessThinking } from "@/hooks/useProcessThinking";
 import { parseCompactionSummary } from "@/lib/compaction-summary";
-import { getAssistantErrorMessage, getThinkingPreview, hasAssistantAnswer, isAssistantTruncated, isEmptyThinkingBlock, showsStepThinking } from "@/lib/message-display";
+import { getAssistantErrorMessage, getThinkingPreview, hasAssistantAnswer, isAssistantAborted, isAssistantTruncated, isEmptyThinkingBlock, showsStepThinking } from "@/lib/message-display";
 import { isThinkingLevelRefusal, refusalAllowedValues } from "@/lib/thinking-level-error";
 import { diffGapLabel, parseNumberedEditDiff, parseUnifiedPatch, type SplitDiffCell, type SplitDiffFile } from "@/lib/patch";
+import { stripAnsi } from "@/lib/ansi";
+import { shortenPath } from "@/lib/display-path";
 import { applyPatchPreviewToFiles, applyPatchResultHasFailures, extractApplyPatchPaths, getApplyPatchInputText, parseApplyPatchInput } from "@/lib/apply-patch";
 import { isApplyPatchToolName, isEditToolName, isWriteToolName } from "@/lib/tool-names";
 import { isToolCallExpanded, setToolCallExpanded } from "@/lib/tool-call-expansion";
@@ -721,6 +723,7 @@ function AssistantMessageView({
   const providerError = getAssistantErrorMessage(message, { isStreaming });
   const levelRefused = isThinkingLevelRefusal(providerError);
   const refusedAllowed = levelRefused ? refusalAllowedValues(providerError) : [];
+  const aborted = isAssistantAborted(message, { isStreaming });
   const truncated = isAssistantTruncated(message, { isStreaming });
   const unansweredTruncation = truncated && !hasAssistantAnswer(message);
   const [copied, setCopied] = useState(false);
@@ -782,7 +785,7 @@ function AssistantMessageView({
     .join("\n");
 
   const copyContent = () => {
-    copyText(textContent).then(() => {
+    copyText(stripAnsi(textContent)).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     });
@@ -843,7 +846,7 @@ function AssistantMessageView({
     return () => clearInterval(id);
   }, [isStreaming]);
 
-  if (blocks.length === 0 && !isStreaming && !providerError && !truncated) return null;
+  if (blocks.length === 0 && !isStreaming && !providerError && !truncated && !aborted) return null;
 
   return (
     <div
@@ -919,6 +922,12 @@ function AssistantMessageView({
           }}
         >
           Error: {providerError}
+        </div>
+      )}
+
+      {aborted && (
+        <div style={{ marginTop: blocks.length > 0 ? 8 : 0, color: "var(--text-dim)", fontSize: "var(--fs-caption)" }}>
+          {t("chat.operationAborted")}
         </div>
       )}
 
@@ -1048,7 +1057,7 @@ function BlockView({ block, searchTarget, toolResults, isStreaming, streamingDur
 }
 
 function TextBlock({ block, isStreaming, cwd, onOpenFile }: { block: TextContent; isStreaming?: boolean; cwd?: string; onOpenFile?: (filePath: string, page?: number) => void }) {
-  return <SafeMarkdownBody isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} artifacts>{block.text}</SafeMarkdownBody>;
+  return <SafeMarkdownBody isStreaming={isStreaming} cwd={cwd} onOpenFile={onOpenFile} artifacts>{stripAnsi(block.text)}</SafeMarkdownBody>;
 }
 
 export function ThinkingBlock({ block, isStreaming, duration, sessionId, entryId, blockIndex }: {
@@ -1158,7 +1167,7 @@ export function ThinkingBlock({ block, isStreaming, duration, sessionId, entryId
             overflowWrap: "anywhere",
           }}
         >
-           {loading ? t("i18n.loadingThinking") : error ?? (block.deferred ? content : block.thinking)}
+           {loading ? t("i18n.loadingThinking") : error ?? stripAnsi((block.deferred ? content : block.thinking) ?? "")}
         </div>
       )}
       {duration !== undefined && (
@@ -2344,6 +2353,9 @@ function previewText(text: string): string {
 }
 
 
+/** pi's built-in tools whose cards show their path with the home folder as `~`. */
+const HOME_SHORTENED_TOOLS = new Set(["read", "edit", "write", "ls"]);
+
 export function getToolPreview(block: ToolCallContent): string {
   const input = block.input;
   if (!input || typeof input !== "object") return "";
@@ -2352,8 +2364,11 @@ export function getToolPreview(block: ToolCallContent): string {
 
   // Common tool input patterns
   if ("command" in input) return String(input.command).slice(0, 120);
-  if ("path" in input) return String(input.path).slice(0, 120);
-  if ("file_path" in input) return String(input.file_path).slice(0, 120);
+  // pi's own read, edit, write and ls cards show the home folder as `~`
+  // (its TUI's renderToolPath() -> shortenHomePath()); other tools keep the path as written.
+  const shorten = (path: string) => HOME_SHORTENED_TOOLS.has(block.toolName) ? shortenPath(path) : path;
+  if ("path" in input) return shorten(String(input.path)).slice(0, 120);
+  if ("file_path" in input) return shorten(String(input.file_path)).slice(0, 120);
   if ("pattern" in input) return String(input.pattern).slice(0, 120);
   if ("query" in input) return String(input.query).slice(0, 120);
 

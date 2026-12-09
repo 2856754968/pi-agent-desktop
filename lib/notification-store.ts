@@ -97,7 +97,7 @@ function scheduleExpiry(): void {
   for (const notice of notices) {
     if (!autoExpires(notice)) continue;
     const deadline = notice.createdAt + NOTICE_VISIBLE_MS;
-    if (deadline > now && deadline < nextDeadline) nextDeadline = deadline;
+    if (deadline < nextDeadline) nextDeadline = deadline;
   }
   if (nextDeadline === Infinity) return;
   expiryTimer = setTimeout(() => {
@@ -111,7 +111,7 @@ function scheduleExpiry(): void {
       emit();
     }
     scheduleExpiry();
-  }, nextDeadline - now);
+  }, Math.max(0, nextDeadline - now));
 }
 
 function addNotice(input: AppNoticeInput): string {
