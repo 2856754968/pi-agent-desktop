@@ -41,7 +41,6 @@
   "exclude": [
     "dsh-claude-style-master",
     "node_modules",
-    "demo",
     "test-results"
   ]
 }

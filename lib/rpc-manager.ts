@@ -102,6 +102,8 @@ import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command";
 import { createReadOnlyMcpPolicyExtension, createSubagentMcpPolicyExtension } from "./mcp-read-only-policy";
 import { createSubagentSkillsBinding } from "./subagent-skills";
 import { isNestedToolExecutionEvent, liveToolExecutionEvent, parallelToolCallIds } from "./agent-event-wire";
+import { AgentEventLog, type LoggedAgentEvent } from "./agent-event-log";
+import type { AgentRunStateFields } from "./agent-run-state";
 import { collectStartupIssues, extensionErrorMessage, limitStartupNotices, type StartupIssue } from "./startup-issues";
 import { EXTENSION_REPORTED_CODE } from "./agent-client";
 import { isThinkingLevel } from "./thinking-levels";
@@ -147,7 +149,8 @@ export interface AgentEvent {
   [key: string]: unknown;
 }
 
-type EventListener = (event: AgentEvent) => void;
+/** `seq` is the event's number in the session's event log; replayed held requests have none. */
+type EventListener = (event: AgentEvent, seq?: number) => void;
 type AgentRunCompleteListener = (sessionId: string, outcome: AgentRunOutcome) => void;
 /** A blocking extension dialog (select / confirm / input / editor / custom) is waiting for the user. */
 type AttentionNeededListener = (sessionId: string, prompt: string) => void;
@@ -530,6 +533,8 @@ export class AgentSessionWrapper {
   private activeToolEvents = new Map<string, ActiveToolEvents>();
   private completedToolEvents = new Map<string, AgentEvent>();
   private pendingParallelToolCalls = new Set<string>();
+  // Numbers every emitted event and keeps what a page reconnecting mid-run missed (lib/agent-event-log.ts).
+  private readonly eventLog = new AgentEventLog();
   private pendingUiResponses = new Map<string, PendingUiResponse>();
   private pendingUiRequests = new Map<string, AgentEvent>();
   private activeCustomUis = new Map<string, ActiveCustomUi>();
@@ -791,6 +796,21 @@ export class AgentSessionWrapper {
   /** A `!` command is under way: its `user_bash` handlers, or pi running it. */
   private get shellRunning(): boolean {
     return this.inner.isBashRunning || this.userBashPending;
+  }
+
+  /**
+   * What is under way, as the page reads it (lib/agent-run-state.ts): get_state and every event
+   * stream's `connected` frame send exactly this, so the two never describe a session differently.
+   */
+  runState(): AgentRunStateFields {
+    return {
+      isRunning: this.isRunning(),
+      isAgentRunActive: this.inner.isStreaming || (this.inner.isIdle === false && !this.inner.isCompacting),
+      isStreaming: this.inner.isStreaming,
+      isPromptRunning: this.pendingPromptCount > 0,
+      isCompacting: this.inner.isCompacting,
+      isBashRunning: this.shellRunning,
+    };
   }
 
   isRunning(): boolean {
@@ -1668,9 +1688,10 @@ export class AgentSessionWrapper {
     ) {
       for (const release of this.blockingUiWaiters) release();
     }
+    const seq = this.eventLog.append(event);
     for (const listener of this.listeners) {
       try {
-        listener(event);
+        listener(event, seq);
       } catch (error) {
         console.error(
           `[pi-web] failed to deliver ${event.type} event:`,
@@ -1758,13 +1779,18 @@ export class AgentSessionWrapper {
     cacheSessionPath(this.inner.sessionId, sessionFile);
   }
 
-  onEvent(listener: EventListener): () => void {
+  /**
+   * `replayHeld: false` is for a stream that resumes from the event log (eventsSince()): the page
+   * already has the dialogs, running tools and startup notices, so they are not told again.
+   */
+  onEvent(listener: EventListener, options: { replayHeld?: boolean } = {}): () => void {
     if (this.extensionShutdownComplete) {
       listener({ type: "session_ended", sessionId: this.sessionId });
       return () => {};
     }
     this.listeners.add(listener);
     this.lastUsedAt = Date.now();
+    if (options.replayHeld === false) return this.listenerRemover(listener);
     for (const event of this.pendingUiRequests.values()) listener(event);
     // A replayed start says how long the call has run (`elapsedMs`, this process's clock): the
     // page's live elapsed time on its card counts from the start it saw, which a reload missed.
@@ -1775,11 +1801,29 @@ export class AgentSessionWrapper {
     }
     for (const event of this.completedToolEvents.values()) listener(event);
     for (const event of this.startupNotices ?? []) listener(event);
+    return this.listenerRemover(listener);
+  }
+
+  private listenerRemover(listener: EventListener): () => void {
     return () => {
       if (!this.listeners.delete(listener)) return;
       this.lastUsedAt = Date.now();
       if (this.listeners.size === 0) this.onUnwatchedCallback?.();
     };
+  }
+
+  /** The event log's name and last number, for a stream's `connected` frame. */
+  get eventEpoch(): string {
+    return this.eventLog.epoch;
+  }
+
+  get lastEventSeq(): number {
+    return this.eventLog.lastSeq;
+  }
+
+  /** The logged events after a page's last seen one, or null when it must start over from a snapshot. */
+  eventsSince(epoch: string, seq: number): LoggedAgentEvent[] | null {
+    return this.eventLog.since(epoch, seq);
   }
 
   onUnwatched(cb: () => void): void {
@@ -2170,11 +2214,9 @@ export class AgentSessionWrapper {
         return {
           sessionId: this.inner.sessionId,
           sessionFile: this.inner.sessionFile ?? "",
-          isStreaming: this.inner.isStreaming,
           streamingMessage: this.inner.agent.state?.streamingMessage,
-          isPromptRunning: this.pendingPromptCount > 0,
-          isBashRunning: this.shellRunning,
-          isCompacting: this.inner.isCompacting,
+          // isRunning, isAgentRunActive, isStreaming, isPromptRunning, isCompacting, isBashRunning.
+          ...this.runState(),
           autoCompactionEnabled: this.inner.autoCompactionEnabled,
           autoRetryEnabled: this.inner.autoRetryEnabled,
           steeringMode: this.inner.steeringMode,
