@@ -44,6 +44,7 @@ const DRAFT = { value: "Try it again", images: [{ data: "aW1n", mimeType: "image
 function fork(reply) {
   const calls = { events: [], requests: [], notices: [] };
   const scope = {
+    t: (key, { error }) => { assert.equal(key, "chat.forkFailed"); return error; },
     bashRunningRef: { current: false },
     sessionIdRef: { current: "source" },
     setForkingEntryId: () => {},

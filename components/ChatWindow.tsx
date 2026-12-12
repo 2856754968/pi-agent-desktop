@@ -10,7 +10,7 @@ import type { AgentMessage, AssistantContentBlock, AssistantMessage, BashExecuti
 import { normalizeCustomPanelLines } from "@/lib/ansi";
 import { isHiddenRelation, SIDE_BOUNDARY_MESSAGE_TYPE } from "@/lib/session-family";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
-import { countToolCallBlocks, getAssistantErrorMessage, getDisplayableAssistantBlocks, hasAssistantAnswer, isAssistantTruncated, isMessageGroupAnchor, splitFinalAssistantBlocks } from "@/lib/message-display";
+import { liveOutputPreview, sumCost, countToolCallBlocks, getAssistantErrorMessage, getDisplayableAssistantBlocks, hasAssistantAnswer, isAssistantTruncated, isMessageGroupAnchor, splitFinalAssistantBlocks } from "@/lib/message-display";
 import { buildComposerHistory } from "@/lib/composer-history";
 import { ConversationFind } from "./ConversationFind";
 import { extractTurnWrittenFiles, type WrittenFile } from "@/lib/turn-written-files";
@@ -33,6 +33,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { useHomeExperience } from "@/hooks/useHomeExperience";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { phaseLabel } from "@/lib/chat-phase-label";
+import { useSkipOffscreenRows } from "@/hooks/useSkipOffscreenRows";
 import { useAgentSession, type AgentEndInfo, type NoticeItem } from "@/hooks/useAgentSession";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
@@ -260,13 +261,19 @@ function ProcessThinkingToggle({ t }: { t: (key: string, params?: Record<string,
   );
 }
 
-function ProcessDetailsGroup({ messageCount, toolCallCount, defaultExpanded = false, reveal = false, children, t }: { messageCount: number; toolCallCount: number; defaultExpanded?: boolean; reveal?: boolean; children: ReactNode; t: (key: string, params?: Record<string, string | number>) => string }) {
+// Only persisted rows are reading anchors. Nested bubbles also carry entry IDs.
+function transcriptEntries(content: HTMLElement) {
+  return Array.from(content.querySelectorAll<HTMLElement>(":scope > .transcript-rows > [data-entry-id]"));
+}
+
+function ProcessDetailsGroup({ cost, messageCount, toolCallCount, defaultExpanded = false, reveal = false, children, t }: { cost?: number; messageCount: number; toolCallCount: number; defaultExpanded?: boolean; reveal?: boolean; children: ReactNode; t: (key: string, params?: Record<string, string | number>) => string }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   useLayoutEffect(() => {
     if (reveal) setExpanded(true);
   }, [reveal]);
   const parts = [t("chat.processDetails"), `${messageCount} ${t(messageCount === 1 ? "chat.message" : "chat.messages")}`];
   if (toolCallCount > 0) parts.push(`${toolCallCount} ${t(toolCallCount === 1 ? "chat.toolCall" : "chat.toolCalls")}`);
+  if (cost) parts.push(`${cost.toFixed(4)}`);
 
   return (
     <div className="process-details" style={{ marginBottom: 14 }}>
@@ -679,8 +686,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
         return;
       }
       const viewportTop = container.getBoundingClientRect().top;
-      const candidates = Array.from(content.children).flatMap((element) => {
-        if (!(element instanceof HTMLElement) || !element.dataset.entryId) return [];
+      const candidates = transcriptEntries(content).flatMap((element) => {
+        if (!element.dataset.entryId) return [];
         const rect = element.getBoundingClientRect();
         return [{ entryId: element.dataset.entryId, top: rect.top, bottom: rect.bottom }];
       });
@@ -755,10 +762,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     const position = pendingScrollRestore;
     const content = messageContentRef.current;
     if (!position || !content || searchTarget) return;
-    const element = Array.from(content.children).find((candidate) => (
-      candidate instanceof HTMLElement && candidate.dataset.entryId === position.anchorEntryId
-    ));
-    if (element instanceof HTMLElement) {
+    const element = transcriptEntries(content).find((candidate) => candidate.dataset.entryId === position.anchorEntryId);
+    if (element) {
       scrollToMessage(element, position.anchorOffset);
       setPendingScrollRestore(null);
       return;
@@ -1081,6 +1086,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     return handleSend(...args);
   }, [handleSend, messages.length]);
 
+  const attachTranscriptRows = useSkipOffscreenRows();
   const composerOverlayRef = useRef<HTMLDivElement | null>(null);
   const composerOverlaySpacerRef = useRef<HTMLDivElement | null>(null);
   const chatContentRegionRef = useRef<HTMLDivElement | null>(null);
@@ -1489,25 +1495,26 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
         </div>
       )}
 
-      <div
-        style={{
-          position: "absolute",
-          top: 12,
-          left: 0,
-          right: isMobile ? 0 : CHAT_MINIMAP_WIDTH,
-          zIndex: 40,
-          display: "flex",
-          // Toasts live in the top-right corner
-          justifyContent: "flex-end",
-          padding: `0 ${CHAT_COLUMN_PADDING}px`,
-          pointerEvents: "none",
-        }}
-      >
-        <NoticeShelf notices={notices} floating onPauseChange={setNoticePaused} />
-      </div>
-
       {/* Composer overlays the scrollport; trailing spacer clears the last lines. */}
       <div ref={chatContentRegionRef} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div
+          style={{
+            position: "absolute",
+            top: 12,
+            bottom: "calc(var(--chat-composer-inset, 0px) + 12px)",
+            alignItems: "flex-start",
+            left: 0,
+            right: isMobile ? 0 : CHAT_MINIMAP_WIDTH,
+            zIndex: 40,
+            display: "flex",
+            // Toasts live in the top-right corner
+            justifyContent: "flex-end",
+            padding: `0 ${CHAT_COLUMN_PADDING}px`,
+            pointerEvents: "none",
+          }}
+        >
+          <NoticeShelf notices={notices} floating onPauseChange={setNoticePaused} />
+        </div>
         {extensionDialog && (
           <ExtensionDialog key={extensionDialog.id} request={extensionDialog} waitingCount={waitingExtensionDialogCount} onRespond={respondToExtensionUi} />
         )}
@@ -1754,7 +1761,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                           would otherwise stay open once its answer shows up, e.g. when
                           switching between an answered and an unanswered leaf of the same
                           turn. Manual toggles survive every other re-render. */}
-                      <ProcessDetailsGroup key={finalAnswerMessage ? "answered" : "unanswered"} messageCount={processItems.length} toolCallCount={processToolCount} defaultExpanded={!finalAnswerMessage} reveal={revealProcess} t={t}>
+                      <ProcessDetailsGroup key={finalAnswerMessage ? "answered" : "unanswered"} messageCount={processItems.length} toolCallCount={processToolCount} cost={sumCost(processItems.map((item) => item.message))} defaultExpanded={!finalAnswerMessage} reveal={revealProcess} t={t}>
                         {processViews}
                       </ProcessDetailsGroup>
                     </div>,
@@ -1788,7 +1795,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                        {t("chat.loadEarlier")}
                     </div>
                   )}
-                  {rendered.slice(startIndex)}
+                  <div ref={attachTranscriptRows} className="transcript-rows">{rendered.slice(startIndex)}</div>
                 </>
               );
             })()}
@@ -1813,7 +1820,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                 message={{
                   role: "bashExecution",
                   command: pendingBash.command,
-                  output: pendingBash.output,
+                  output: liveOutputPreview(pendingBash.output),
+                  ...pendingBash.result,
                   excludeFromContext: pendingBash.excludeFromContext,
                 } as BashExecutionMessage}
                 sessionId={session?.id ?? sessionIdRef.current ?? undefined}
@@ -2015,6 +2023,11 @@ function NoticeShelf({ notices, floating = false, onPauseChange }: { notices: No
         // Right-anchored: every toast's right edge aligns here, widths extend leftward
         alignItems: "flex-end",
         marginBottom: floating ? 0 : 10,
+        ...(floating ? {
+          maxHeight: "100%",
+          overflowY: "auto",
+          pointerEvents: "auto",
+        } as const : {}),
       }}
     >
       {notices.map((notice, index) => {
@@ -2038,6 +2051,7 @@ function NoticeShelf({ notices, floating = false, onPauseChange }: { notices: No
               if (!event.currentTarget.matches(":hover")) onPauseChange?.(null);
             }}
             style={{
+              flexShrink: 0,
               display: "flex",
               // Top-align children so the type dot sits by the first line on multi-line toasts
               alignItems: "flex-start",
@@ -2731,7 +2745,7 @@ function ExtensionCustomPanel({
               background: "var(--bg-panel)",
               color: "var(--text)",
               fontFamily: "var(--font-mono)",
-              fontSize: 13,
+              fontSize: "var(--fs-body)",
               lineHeight: 1.45,
               whiteSpace: "pre",
             }}

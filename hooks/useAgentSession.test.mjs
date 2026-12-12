@@ -178,7 +178,7 @@ test("sessions the user never overrode follow pi's configured defaultTools (#700
   );
 });
 
-test("only the session-mount load probes disk for external appends", () => {
+test("mount and the first read after a deferred shell result probe disk", () => {
   const loadSessionSource = source.slice(
     source.indexOf("  const loadSession = useCallback"),
     source.indexOf("  const loadContext = useCallback"),
@@ -192,7 +192,8 @@ test("only the session-mount load probes disk for external appends", () => {
   assert.match(loadSessionSource, /d\.wrapperRebuilt[\s\S]*?eventConnectionRef\.current\?\.close\(\)[\s\S]*?maintain\(sid\)/);
   assert.match(mountSource, /loadSession\(session\.id, !cached && !promoted, true, \{ force: true \}\)/);
   assert.match(source, /await loadSession\(sid\)/);
-  assert.equal([...source.matchAll(/\{ force: true \}/g)].length, 1);
+  assert.match(source, /if \(agentRunning \|\| !heldBashResult\) return;[\s\S]*?loadSession\(sid, false, false, \{ force: true \}\)/);
+  assert.equal([...source.matchAll(/\{ force: true \}/g)].length, 2);
 });
 
 test("forking stays available during a run while in-session branch switches wait for it", () => {
@@ -363,7 +364,7 @@ test("built-in clone switches to the independent child session", () => {
   );
 
   assert.match(builtinSource, /case "clone"/);
-  assert.match(builtinSource, /type: "clone",\s+leafId: activeLeafId/);
+  assert.match(builtinSource, /type: "clone",\s+leafId: appended\?\.base === activeLeafId && appended\.lastEntryId === entryIdsRef\.current\.at\(-1\)\s+\? appended\.leafId\s+: activeLeafId/);
   assert.match(builtinSource, /agentRunningRef\.current \|\| bashRunningRef\.current/);
   assert.match(builtinSource, /onSessionForked\?\.\(result\.newSessionId\)/);
 });

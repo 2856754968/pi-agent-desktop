@@ -23,7 +23,7 @@ Object.defineProperty(window, "localStorage", { configurable: true, get: () => s
 
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 const settle = async () => { for (let index = 0; index < 10; index++) await new Promise((resolve) => setImmediate(resolve)); };
-const storedText = () => JSON.parse(values.get("pi-web:draft:E") ?? "null")?.text ?? null;
+const storedText = () => JSON.parse(values.get("pi-chat-draft-v2:E") ?? "null")?.value ?? null;
 
 test("a pending history edit keeps the session's draft out of storage until it is cancelled", async () => {
   globalThis.EventSource = class {
@@ -42,7 +42,7 @@ test("a pending history edit keeps the session's draft out of storage until it i
   flushStoredDrafts();
   assert.equal(storedText(), "typed");
 
-  const props = { session: { id: "E", cwd: "/project", path: "/E.jsonl", name: "E" }, newSessionCwd: null, newSessionDraftKey: null, t: (key) => key };
+  const props = { chatInputRef: { current: { replaceMessage: (message) => message.content === "old" } }, session: { id: "E", cwd: "/project", path: "/E.jsonl", name: "E" }, newSessionCwd: null, newSessionDraftKey: null, t: (key) => key };
   const hook = renderHook(useAgentSession, props);
   await settle();
   hook.flush();

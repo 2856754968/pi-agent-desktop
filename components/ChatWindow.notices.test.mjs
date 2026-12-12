@@ -11,7 +11,7 @@ test("renders temporary notices once at the top right of the chat column", () =>
   assert.equal(noticeShelfUsages.length, 1);
   assert.match(
     source,
-    /position: "absolute",\s*top: 12,\s*left: 0,\s*right: isMobile \? 0 : CHAT_MINIMAP_WIDTH,[\s\S]*?justifyContent: "flex-end",[\s\S]*?<NoticeShelf notices=\{notices\} floating onPauseChange=\{setNoticePaused\} \/>/,
+    /position: "absolute",\s*top: 12,\s*bottom: "calc\(var\(--chat-composer-inset, 0px\) \+ 12px\)",\s*alignItems: "flex-start",\s*left: 0,\s*right: isMobile \? 0 : CHAT_MINIMAP_WIDTH,[\s\S]*?justifyContent: "flex-end",[\s\S]*?<NoticeShelf notices=\{notices\} floating onPauseChange=\{setNoticePaused\} \/>/,
   );
 });
 
@@ -33,16 +33,17 @@ test("keeps the floating notices above the composer, scrolling when they do not 
   // The shelf floats inside the transcript's box, which ends where the composer
   // starts. Anchored to the whole chat column, a stack of tall notices ran over
   // the composer on a phone and took its taps.
-  const transcriptBox = source.indexOf('<div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">');
+  const transcriptBox = source.indexOf('<div ref={chatContentRegionRef} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">');
   const shelf = source.indexOf("<NoticeShelf notices={notices} floating");
   const composer = source.indexOf("{chatInputElement}");
   assert.ok(transcriptBox !== -1 && shelf > transcriptBox && shelf < composer);
   const wrapper = source.slice(source.lastIndexOf("<div", shelf), shelf);
-  assert.match(wrapper, /position: "absolute",\s*top: 12,\s*bottom: 12,/);
+  assert.ok(source.includes('region.style.setProperty("--chat-composer-inset", `${next}px`)'));
+  assert.match(wrapper, /position: "absolute",\s*top: 12,\s*bottom: "calc\(var\(--chat-composer-inset, 0px\) \+ 12px\)",/);
 
   // The floating shelf is capped to that box and scrolls; its cards keep their
   // own height instead of being squeezed to the minimum.
   const shelfBody = source.slice(source.indexOf("function NoticeShelf("));
   assert.match(shelfBody, /\.\.\.\(floating \? \{\s*maxHeight: "100%",\s*overflowY: "auto",/);
-  assert.match(shelfBody, /className="notice-shelf-item"[\s\S]*?flexShrink: 0,/);
+  assert.match(shelfBody, /className=\{`notice-shelf-item[\s\S]*?flexShrink: 0,/);
 });

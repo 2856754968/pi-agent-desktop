@@ -693,11 +693,28 @@ function chatInputCallback(name, context) {
   }).outputText).runInNewContext(context);
 }
 
+test("a shell command during streaming uses one send and never enters the model queue", async () => {
+  for (const mode of ["steer", "followup"]) {
+    const sent = [];
+    const send = chatInputCallback("sendQueued", {
+      value: "!echo hi", bashMode: true, attachedFilesRef: { current: [] }, attachedImages: [],
+      onAudioUnlock() {}, onSend: (text) => sent.push(text),
+      onSteer: assert.fail, onFollowUp: assert.fail,
+      submitResolvedMessage(text, images, submit, clearFirst) {
+        assert.equal(clearFirst, true);
+        submit(text);
+      },
+    });
+    await send(mode);
+    assert.deepEqual(sent, ["!echo hi"]);
+  }
+});
+
 test("while a run streams, a bare /mcp opens Settings or is queued as before", async () => {
   const run = async (value, handled, { mode = "steer", images = [] } = {}) => {
     const calls = { builtin: [], prompts: [], steered: [], cleared: 0 };
     const sendQueued = chatInputCallback("sendQueued", {
-      value,
+      value, bashMode: false,
       attachedFilesRef: { current: [] }, composeMessageWithAttachedFiles,
       attachedImages: images,
       onAudioUnlock() {},
@@ -1178,7 +1195,7 @@ test("reference submission is single-flight and preserves newer drafts", async (
   const context = {
     textareaRef: { current: textarea },
     captureMessageMotion: (element, message) => motions.push({ element, message }),
-    ...mixed.state, value: "original", attachedImages: mixed.images,
+    ...mixed.state, bashMode: false, value: "original", attachedImages: mixed.images,
     isStreaming: false, workspaceUnavailable: null, onAudioUnlock() {},
     offersBuiltinSlashCommandWhileStreaming, canRunBuiltinSlashCommandWhileStreaming, isBareMcpCommand,
     runBuiltinCommand: async () => false, onBuiltinCommand: null,

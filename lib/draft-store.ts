@@ -96,35 +96,38 @@ function schedulePersist(key: string): void {
   pending.delete(key);
   pending.add(key);
   if (persistTimer) clearTimeout(persistTimer);
-  persistTimer = setTimeout(() => {
-    persistTimer = null;
-    try {
-      const storage = window.localStorage;
-      migrateDrafts(storage);
-      const now = Date.now();
-      const count = pending.size;
-      let index = 0;
-      for (const changed of pending) {
-        const draft = drafts.get(changed);
-        const target = STORAGE_PREFIX + changed;
-        try {
-          if (draft && !storedDraftHolds.has(changed)) {
-            // Preserve edit order within a single debounced batch.
-            const at = now + index++ / count;
-            storage.setItem(target, JSON.stringify({ ...storedFields(draft), at }));
-          } else {
-            storage.removeItem(target);
-          }
-          pending.delete(changed);
-        } catch {
-          // Retry this key on the next save; other drafts can still fit.
+  persistTimer = setTimeout(flushStoredDrafts, 250);
+}
+
+export function flushStoredDrafts(): void {
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = null;
+  try {
+    const storage = window.localStorage;
+    migrateDrafts(storage);
+    const now = Date.now();
+    const count = pending.size;
+    let index = 0;
+    for (const changed of pending) {
+      const draft = drafts.get(changed);
+      const target = STORAGE_PREFIX + changed;
+      try {
+        if (draft && !storedDraftHolds.has(changed)) {
+          // Preserve edit order within a single debounced batch.
+          const at = now + index++ / count;
+          storage.setItem(target, JSON.stringify({ ...storedFields(draft), at }));
+        } else {
+          storage.removeItem(target);
         }
+        pending.delete(changed);
+      } catch {
+        // Retry this key on the next save; other drafts can still fit.
       }
-      trimStoredDrafts(storage);
-    } catch {
-      // Storage may be full or unavailable. Keep unsaved edits in memory.
     }
-  }, 250);
+    trimStoredDrafts(storage);
+  } catch {
+    // Storage may be full or unavailable. Keep unsaved edits in memory.
+  }
 }
 
 /** Keep the running command's draft in memory and remove its reload copy. */

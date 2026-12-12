@@ -24,6 +24,7 @@ import {
   preferUserBashExtension,
   preferUserPowerShellExtension,
 } from "./project-command-env";
+import { expandSessionReferences, resolveSessionReferenceForSend } from "./session-reference-send";
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, resolveSessionPath } from "./session-reader";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
 import { realPathOrResolved } from "./paths";
@@ -2007,8 +2008,16 @@ export class AgentSessionWrapper {
         // this submission starts a run or joins its streaming queue.
         const releaseAdmission = await this.acquirePromptAdmission();
         try {
-          // The composer expands session references before sending or queuing.
-          const promptMessage = command.message as string;
+          // Queue delivery also passes through this admission lock.
+          const promptMessage = await expandSessionReferences(command.message as string, (id, maxChars) =>
+            resolveSessionReferenceForSend(id, {
+              openSessionManager: (path) => SessionManager.open(path),
+              resolveSessionPath: async (id) => {
+                const path = await resolveSessionPath(id);
+                return path && existsSync(path) ? path : null;
+              },
+              modifiedAt: async (path) => statSync(path).mtime.toISOString(),
+            }, maxChars));
           // A steer or follow-up joins the run beside a `!` command, as pi's TUI
           // queues it; only a prompt that would start a run waits for the command.
           if (this.shellRunning && !(command.streamingBehavior && this.inner.isStreaming)) {

@@ -17,8 +17,9 @@ test("the lines a diff leaves out between hunks are marked in both layouts and i
   assert.match(message, /return <DiffGapRow key=\{rowIndex\} count=\{row\.count\} spanBoth \/>;/);
   assert.match(message, /count === null \? "⋯" : diffGapLabel\(count, t\)/);
   const viewer = await read("./FileViewer.tsx");
-  assert.match(viewer, /if \(row\.type === "gap"\) return \[\{ type: "gap", count: row\.count \}\];/);
-  assert.match(viewer, /seg\.count === null \? "⋯" : diffGapLabel\(seg\.count, t\)/);
+  assert.match(viewer, /files\.flatMap\(unifiedDiffLines\)/);
+  assert.equal(viewer.match(/<DiffGapMarker key=\{si\} count=\{seg\.count\} \/>/g)?.length, 2);
+  assert.match(viewer, /count === null \? "⋯" : `⋯ \$\{diffGapLabel\(count, t\)\}`/);
   const theme = await read("../app/native-theme.css");
   assert.match(theme, /\.patch-diff-gap \{/);
 });

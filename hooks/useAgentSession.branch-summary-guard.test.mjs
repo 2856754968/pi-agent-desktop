@@ -77,9 +77,9 @@ test("a summary running for the current session still locks its branch switches"
 test("send, branch switch and the lock banner all scope the summary to the current session", () => {
   const sendSource = sourceText.slice(
     sourceText.indexOf("  const handleSend = useCallback"),
-    sourceText.indexOf("  const handleSend = useCallback") + 600,
+    sourceText.indexOf("  const executeBash = useCallback"),
   );
-  assert.match(sendSource, /if \(agentRunningRef\.current \|\| bashRunningRef\.current \|\| branchSummaryHolds\(branchSummarySessionIdRef\.current, sessionIdRef\.current\)\) \{/);
+  assert.match(sendSource, /if \(\(agentRunningRef\.current && \(!isBashCommand \|\| editEntryId\)\) \|\| bashRunningRef\.current \|\| branchSummaryHolds\(branchSummarySessionIdRef\.current, sessionIdRef\.current\)\) \{/);
   assert.match(branchSummaryText, /const branchSummaryPending = branchSummaryHolds\(branchSummarySessionId, sessionId\);/);
   assert.match(sourceText, /useBranchSummary\(\{\s*sessionId: session\?\.id \?\? null,/);
   // No run/busy guard may test the bare ref: it still holds the previous session's id after a switch.

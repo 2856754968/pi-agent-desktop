@@ -105,4 +105,4 @@ export const EXPANDABLE_TITLE_STYLE = {
 } as const;
 
 /** Counts and notes after the title. */
-export const EXPANDABLE_DETAILS_STYLE = { flexShrink: 0, color: "var(--text-dim)", fontSize: 12 } as const;
+export const EXPANDABLE_DETAILS_STYLE = { flexShrink: 0, color: "var(--text-dim)", fontSize: "var(--fs-caption)" } as const;

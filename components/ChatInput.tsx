@@ -1988,6 +1988,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (!msg && !attachedImages.length && !attachedFilesRef.current.length) return;
     onAudioUnlock?.();
     const hasFiles = attachedFilesRef.current.length > 0;
+    // A shell command belongs to the session, never the model’s follow-up queue.
+    if (bashMode && !hasFiles) {
+      await submitResolvedMessage(msg, attachedImages, onSend, true);
+      return;
+    }
     const queue = () => submitResolvedMessage(msg, attachedImages, (resolvedMessage, images) => {
       const streamingBehavior = mode === "steer" ? "steer" : "followUp";
       if (mode === "steer" && msg.startsWith("/") && !hasFiles && onPromptWithStreamingBehavior) {
@@ -2011,7 +2016,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       return;
     }
     void queue();
-  }, [value, attachedImages, onBuiltinCommand, onPromptWithStreamingBehavior, onSteer, onFollowUp, onAudioUnlock, runBuiltinCommand, submitResolvedMessage]);
+  }, [value, attachedImages, bashMode, onSend, onBuiltinCommand, onPromptWithStreamingBehavior, onSteer, onFollowUp, onAudioUnlock, runBuiltinCommand, submitResolvedMessage]);
 
   const getNextSlashIndex = useCallback((direction: "up" | "down" | "left" | "right") => {
     const lastIndex = displayedSlashCommands.length - 1;

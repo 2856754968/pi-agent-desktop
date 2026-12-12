@@ -15,6 +15,7 @@ export interface PendingBash {
   command: string;
   excludeFromContext: boolean;
   output: string;
+  result?: { output: string; exitCode?: number; cancelled?: boolean; truncated?: boolean; fullOutputPath?: string };
 }
 
 export interface SummarizationRetry {

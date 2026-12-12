@@ -820,7 +820,7 @@ function SamplingParamsEditor({ field, label, placeholder, value, onChange }: {
           <button
             type="button"
             onClick={() => onChange(undefined)}
-            style={{ fontSize: 10, padding: "2px 5px", background: "none", border: "none", color: "var(--text-dim)", cursor: "pointer" }}
+            style={{ fontSize: "var(--fs-micro)", padding: "2px 5px", background: "none", border: "none", color: "var(--text-dim)", cursor: "pointer" }}
           >
             {t("models.clearAll")}
           </button>
@@ -840,12 +840,12 @@ function SamplingParamsEditor({ field, label, placeholder, value, onChange }: {
         style={{
           ...inputStyle,
           fontFamily: "var(--font-mono)",
-          fontSize: 11,
+          fontSize: "var(--fs-micro)",
           resize: "vertical",
           ...(invalid ? { borderColor: "var(--danger)" } : {}),
         }}
       />
-      <code style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>{field}</code>
+      <code style={{ fontSize: "var(--fs-micro)", color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>{field}</code>
     </div>
   );
 }
@@ -1782,7 +1782,7 @@ function OAuthDetail({ provider, onRefresh, enabledModels, contextSettings }: {
         {loginNotes.length > 0 && loginState.phase !== "idle" && loginState.phase !== "success" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10 }}>
             {loginNotes.map((note, index) => (
-              <p key={index} style={{ margin: 0, fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 }}>
+              <p key={index} style={{ margin: 0, fontSize: "var(--fs-caption)", color: "var(--text-muted)", lineHeight: 1.5 }}>
                 {piText(note.message)}
                 {note.links.map((link) => {
                   const href = oauthInfoLink(link.url);
@@ -1833,7 +1833,7 @@ function OAuthDetail({ provider, onRefresh, enabledModels, contextSettings }: {
             <p style={{ margin: 0, fontSize: "var(--fs-caption)", color: "var(--text-muted)", lineHeight: 1.5 }}>
               Open the verification page and enter this code:
             </p>
-            <div style={{ padding: "8px 10px", background: "var(--bg)", border: "var(--hairline) solid var(--border)", borderRadius: "var(--radius-sm)", color: "var(--text)", fontSize: 16, fontWeight: "var(--fw-bold)", fontFamily: "var(--font-mono)", letterSpacing: 0 }}>
+            <div style={{ padding: "8px 10px", background: "var(--bg)", border: "var(--hairline) solid var(--border)", borderRadius: "var(--radius-sm)", color: "var(--text)", fontSize: "var(--fs-title)", fontWeight: "var(--fw-bold)", fontFamily: "var(--font-mono)", letterSpacing: 0 }}>
               {loginState.userCode}
             </div>
             <p style={{ margin: 0, fontSize: "var(--fs-micro)", color: "var(--text-dim)", lineHeight: 1.5 }}>
@@ -2730,7 +2730,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onOpenMcp,
                     <ConfigSidebarText className="is-grow">{p.displayName}</ConfigSidebarText>
                     {p.unresolved && (
                       <span role="img" aria-label={t("models.storedKeyUnresolved")} title={t("models.storedKeyUnresolved")}
-                        style={{ width: 7, height: 7, borderRadius: "50%", background: "#f87171", flexShrink: 0 }} />
+                        style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--danger)", flexShrink: 0 }} />
                     )}
                     {scopeBadge(p.id)}
                   </ConfigSidebarItem>

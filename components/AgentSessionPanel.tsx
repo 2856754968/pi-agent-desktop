@@ -1,6 +1,9 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import type { Translate } from "@/lib/i18n/types";
+import { MAX_SESSION_STATS_IDS, type SessionUsageSummary } from "@/lib/session-stats";
+import { formatActiveDuration, formatCompactCount, formatCostShort } from "@/lib/session-stats-format";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { canDeleteFamilyMember, sideChatTitle } from "@/lib/session-family";
 import { useI18n } from "@/hooks/useI18n";
 import type { SessionInfo, SubagentSessionStatus } from "@/lib/types";
@@ -118,8 +121,115 @@ function SteerIcon() {
   );
 }
 
+const STATS_POLL_MS = 3000;
+
+/**
+ * Every id's usage, read in batches the stats route accepts (#1728): a family
+ * past MAX_SESSION_STATS_IDS sent in one request got a 400 and every row lost
+ * its numbers. Batches go one after another; null when any of them fails, so
+ * rows keep their last numbers rather than half the family dropping out.
+ */
+export async function fetchAgentUsage(
+  ids: readonly string[],
+  signal?: AbortSignal,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Record<string, SessionUsageSummary> | null> {
+  const stats: Record<string, SessionUsageSummary> = {};
+  for (let start = 0; start < ids.length; start += MAX_SESSION_STATS_IDS) {
+    const res = await fetchImpl("/api/sessions/stats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: ids.slice(start, start + MAX_SESSION_STATS_IDS) }),
+      signal,
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const data = await res.json() as { stats?: Record<string, SessionUsageSummary> };
+    if (!data.stats) return null;
+    Object.assign(stats, data.stats);
+  }
+  return stats;
+}
+
+/**
+ * Usage of every agent in the family, as the toolbar's stats popover counts
+ * it. Read on open and whenever a run starts or ends; polled while one runs,
+ * on a visible page, one request at a time.
+ */
+function useAgentUsage(ids: readonly string[], runningKey: string): Record<string, SessionUsageSummary> {
+  const [usage, setUsage] = useState<Record<string, SessionUsageSummary>>({});
+  const idsKey = ids.join(",");
+  useEffect(() => {
+    const requested = idsKey ? idsKey.split(",") : [];
+    if (requested.length === 0) return;
+    const controller = new AbortController();
+    let inFlight = false;
+    const load = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const stats = await fetchAgentUsage(requested, controller.signal);
+        if (!controller.signal.aborted && stats) setUsage(stats);
+      } catch {
+        /* best-effort: rows keep their last numbers */
+      } finally {
+        inFlight = false;
+      }
+    };
+    void load();
+    if (!runningKey) return () => controller.abort();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, STATS_POLL_MS);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [idsKey, runningKey]);
+  return usage;
+}
+
+function usageTooltip(usage: SessionUsageSummary, t: Translate, locale: string): string {
+  const { tokens } = usage;
+  return [
+    `${t("session.totalActive")}: ${formatActiveDuration(usage.totalActiveMs)}`,
+    `${t("session.input")}: ${tokens.input.toLocaleString(locale)}`,
+    `${t("session.output")}: ${tokens.output.toLocaleString(locale)}`,
+    ...(tokens.cacheRead > 0 ? [`${t("session.cacheRead")}: ${tokens.cacheRead.toLocaleString(locale)}`] : []),
+    ...(tokens.cacheWrite > 0 ? [`${t("session.cacheWrite")}: ${tokens.cacheWrite.toLocaleString(locale)}`] : []),
+    `${t("session.total")}: ${tokens.total.toLocaleString(locale)}`,
+    ...(usage.cost > 0 ? [`${t("session.cost")}: ${usage.cost.toFixed(4)}`] : []),
+    `${t("session.toolCalls")}: ${usage.toolCalls.toLocaleString(locale)}`,
+  ].join("\n");
+}
+
+function UsageLine({ usage, style }: { usage: SessionUsageSummary; style?: React.CSSProperties }) {
+  const { locale, t } = useI18n();
+  const cost = formatCostShort(usage.cost);
+  return (
+    <span
+      title={usageTooltip(usage, t, locale)}
+      style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, color: "var(--text-dim)", fontSize: "var(--fs-micro)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", ...style }}
+    >
+      {usage.totalActiveMs > 0 && (
+        <span style={{ display: "flex", alignItems: "center", gap: 3 }}>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+          </svg>
+          {formatActiveDuration(usage.totalActiveMs)}
+        </span>
+      )}
+      {usage.tokens.total > 0 && (
+        <span>{t("agentSwitcher.tokens", { count: formatCompactCount(usage.tokens.total) })}</span>
+      )}
+      {cost && <span style={{ color: "var(--text-muted)" }}>{cost}</span>}
+    </span>
+  );
+}
+
 function AgentRow({
   session,
+  usage,
   main,
   selected,
   running,
@@ -135,6 +245,7 @@ function AgentRow({
   onDelete,
 }: {
   session: SessionInfo;
+  usage?: SessionUsageSummary;
   main?: boolean;
   selected: boolean;
   running: boolean;
@@ -217,6 +328,7 @@ function AgentRow({
         <span style={{ display: "block", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-dim)", fontSize: "var(--fs-micro)" }} title={secondary}>
           {secondary}
         </span>
+        {usage && (usage.tokens.total > 0 || usage.cost > 0 || usage.totalActiveMs > 0) && <UsageLine usage={usage} style={{ marginTop: 3 }} />}
       </span>
       <span style={{ display: "flex", alignItems: "center", gap: 6, color: main && !running ? "var(--text-dim)" : statusColor(status), fontSize: "var(--fs-micro)", whiteSpace: "nowrap" }}>
         {(main || side) && !running ? (
@@ -351,6 +463,9 @@ export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, r
   const [actionPendingId, setActionPendingId] = useState<string | null>(null);
   const [controlError, setControlError] = useState<string | null>(null);
 
+  const familyIds = useMemo(() => [rootSession.id, ...subagents.map((session) => session.id)], [rootSession.id, subagents]);
+  const runningKey = familyIds.filter((id) => runningSessionIds.has(id)).join(",");
+  const usage = useAgentUsage(familyIds, runningKey);
   const sortedSubagents = useMemo(() => [...subagents].sort((a, b) => {
     const aRunning = runningSessionIds.has(a.id);
     const bRunning = runningSessionIds.has(b.id);
@@ -454,6 +569,7 @@ export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, r
         <div style={{ maxHeight: "min(58dvh, 480px)", overflowY: "auto" }}>
           <AgentRow
             session={rootSession}
+            usage={usage[rootSession.id]}
             main
             selected={rootSession.id === selectedSessionId}
             running={runningSessionIds.has(rootSession.id)}
@@ -468,6 +584,7 @@ export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, r
             <div key={session.id}>
               <AgentRow
                 session={session}
+                usage={usage[session.id]}
                 selected={session.id === selectedSessionId}
                 running={runningSessionIds.has(session.id)}
                 actionPending={actionPendingId === session.id}

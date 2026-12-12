@@ -1,5 +1,9 @@
 "use client";
 
+import { SessionReferenceBlock } from "./SessionReferenceBlock";
+import { splitSessionReferences } from "@/lib/session-reference-block";
+import { editPreviewFile } from "@/lib/edit-preview";
+import { formatNoticeTokens } from "@/lib/transcript-notices";
 import { useCallback, memo, useState, useRef, useEffect, useMemo, type CSSProperties } from "react";
 import ReactMarkdown from "react-markdown";
 import { MarkdownBody } from "./MarkdownBody";
@@ -38,7 +42,7 @@ import { useWebCardForCall } from "./web-card-context";
 import type { WebCardTool } from "@/lib/web-card-shell";
 import { toolFieldsOfInput, type ToolField } from "@/lib/tool-fields";
 import { parseStreamingJson } from "@earendil-works/pi-ai/utils/json-parse";
-import { imageSrc } from "@/lib/image-content";
+import { imageSrc, inlineImageData } from "@/lib/image-content";
 import { resultImageFileName } from "@/lib/result-image";
 import { mcpToolLabel, prettyMcpResultText } from "@/lib/mcp-tool-display";
 import type {
@@ -220,7 +224,7 @@ interface Props {
   onOpenSession?: (sessionId: string) => void;
   entryId?: string;
   searchBlock?: AssistantContentBlock;
-  onFork?: (entryId: string) => void;
+  onFork?: (entryId: string, draft?: import("@/lib/draft-store").ChatDraft) => void;
   forking?: boolean;
   forkEntryId?: string;
   onEditContent?: (message: UserMessage, entryId: string) => void;
@@ -374,7 +378,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
   cwd?: string;
   onOpenFile?: (filePath: string, page?: number) => void;
   entryId?: string;
-  onFork?: (entryId: string) => void;
+  onFork?: (entryId: string, draft?: import("@/lib/draft-store").ChatDraft) => void;
   forking?: boolean;
   forkEntryId?: string;
   onEditContent?: (message: UserMessage, entryId: string) => void;
@@ -501,7 +505,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
                   }}
                 >
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {commandName}
+                    {t("chat.skillBlock")}<span>{commandName.slice("/skill:".length)}</span>
                   </span>
                   <svg
                     width="11"
@@ -518,19 +522,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
                     <polyline points="6 9 12 15 18 9" />
                   </svg>
                 </button>
-                {commandArgs && (
-                  <span style={{
-                    color: "var(--text)",
-                    fontSize: "calc(14px + var(--chat-font-size-offset, 0px))",
-                    lineHeight: 1.6,
-                    whiteSpace: "pre-wrap",
-                    wordBreak: "break-word",
-                    minWidth: 0,
-                    flex: 1,
-                  }}>
-                    {commandArgs}
-                  </span>
-                )}
+                {commandArgs && <UserSegments text={commandArgs} cwd={cwd} onOpenFile={onOpenFile} />}
               </div>
               {expanded && skill && (
                 <MarkdownBody className="markdown-user-message" keepLineBreaks cwd={cwd} onOpenFile={onOpenFile}>{skill.content}</MarkdownBody>
@@ -540,7 +532,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
             <>
               {imageBlocksNode}
               {attachedFiles.length > 0 && <AttachedFileList files={attachedFiles} />}
-              {bodyText && <CollapsibleUserText text={bodyText} cwd={cwd} onOpenFile={onOpenFile} />}
+              {bodyText && <UserSegments text={bodyText} cwd={cwd} onOpenFile={onOpenFile} />}
             </>
           )}
         </div>
@@ -642,7 +634,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onFork, forkEntryI
               )}
               {canFork && (
                 <button
-                  onClick={() => { onFork!(forkEntryId!); }}
+                  onClick={() => { onFork!(forkEntryId!, { value: copyTarget, images: imageBlocks.flatMap((image) => inlineImageData(image) ?? []) }); }}
                   disabled={forking}
                    title={forking ? t("i18n.creatingSession") : t("i18n.newSessionTitle")}
                   style={{
@@ -734,6 +726,7 @@ function AssistantMessageView({
   const levelRefused = isThinkingLevelRefusal(providerError);
   const refusedAllowed = levelRefused ? refusalAllowedValues(providerError) : [];
   const aborted = isAssistantAborted(message, { isStreaming });
+  const usage = aborted ? message.usage : undefined;
   const truncated = isAssistantTruncated(message, { isStreaming });
   const unansweredTruncation = truncated && !hasAssistantAnswer(message);
   const [copied, setCopied] = useState(false);
@@ -910,7 +903,7 @@ function AssistantMessageView({
 
       <div className="message-assistant-content" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {blockItems.map(({ block, originalIndex }) => (
-          <BlockView key={`${entryId ?? "stream"}-${originalIndex}`} block={block} searchTarget={block === searchBlock} toolResults={toolResults} isStreaming={isStreaming} toolsPending={!aborted && (toolsPending ?? true)} streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} cwd={cwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} sessionId={sessionId} entryId={entryId} blockIndex={originalIndex} />
+          <BlockView key={`${entryId ?? "stream"}-${originalIndex}`} block={block} searchTarget={block === searchBlock} toolResults={toolResults} isStreaming={isStreaming} toolsPending={!aborted && message.stopReason !== "error" && (toolsPending ?? true)} streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} cwd={cwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} sessionId={sessionId} entryId={entryId} blockIndex={originalIndex} />
         ))}
       </div>
 
@@ -937,7 +930,7 @@ function AssistantMessageView({
 
       {aborted && (
         <div style={{ marginTop: blocks.length > 0 ? 8 : 0, color: "var(--text-dim)", fontSize: "var(--fs-caption)" }}>
-          {t("chat.operationAborted")}
+          <span>{t("chat.operationAborted")}</span>{usage && (usage.input || usage.output) ? <> <span>·</span> <span><span title={t("session.input")}>↑</span>{formatNoticeTokens(usage.input)} <span title={t("session.output")}>↓</span>{formatNoticeTokens(usage.output)}</span></> : null}
         </div>
       )}
 
@@ -1239,6 +1232,12 @@ function isSubagentToolDetails(value: unknown): value is SubagentToolDetails {
   return details.kind === "pi-web-subagent" && typeof details.sessionId === "string";
 }
 
+export function readImageUnsupportedModel(toolName: string, details: unknown): string | null {
+  if (toolName !== "read" || !isRecord(details)) return null;
+  const model = details.imageUnsupportedByModel;
+  return typeof model === "string" && model !== "" ? model : null;
+}
+
 function ToolCallBlock({ block, result, duration, pending, aborted, defaultExpanded, onOpenSession }: { block: ToolCallContent; result?: ToolResultMessage; duration?: number; pending?: boolean; aborted?: boolean; defaultExpanded?: boolean; onOpenSession?: (sessionId: string) => void }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(() => defaultExpanded ?? isToolCallExpanded(block.toolCallId));
@@ -1252,7 +1251,17 @@ function ToolCallBlock({ block, result, duration, pending, aborted, defaultExpan
   const isStreamingInput = block.rawInput !== undefined;
   const isEditTool = isEditToolName(block.toolName);
   const resultDiff = result && !result.isError ? getResultDiff(result) : null;
-  const patchFiles = getApplyPatchFiles(block, result);
+  // An edit whose arguments are complete and whose result has not arrived yet:
+  // the diff its edits make, until the result's own diff replaces it (#1625).
+  // A call that will never run (its message aborted or failed) gets none: pi's
+  // TUI gives it an error result instead of a preview.
+  const editPreviewInput = expanded && isEditTool && !isStreamingInput && !result && pending ? block.input : null;
+  const editPreview = useMemo(() => {
+    const file = editPreviewInput === null ? null : editPreviewFile(editPreviewInput);
+    return file ? [file] : null;
+  }, [editPreviewInput]);
+  const patchFiles = getApplyPatchFiles(block, result) ?? editPreview;
+  const imageUnsupportedBy = readImageUnsupportedModel(block.toolName, result?.details);
   const patchLabel = isApplyPatchToolName(block.toolName)
     ? summarizeApplyPatchInput(block)
     : null;
@@ -1414,7 +1423,7 @@ function ToolCallBlock({ block, result, duration, pending, aborted, defaultExpan
 
       {!showWebCard && (<>
       {/* ── Expanded: input args (only when no richer view exists); a codemode script in place of its JSON ── */}
-      {expanded && (isStreamingInput || !isEditTool) && !patchFiles && (
+      {expanded && (isStreamingInput || !isEditTool || (!result && pending)) && !patchFiles && (
         toolFields ? (
           <div
             style={{
@@ -1451,6 +1460,7 @@ function ToolCallBlock({ block, result, duration, pending, aborted, defaultExpan
       )}
 
       {/* ── Result images — always visible, independent of the collapsed details ── */}
+      {imageUnsupportedBy && <div className="text-xs text-text-muted">{t("chat.readImageUnsupported", { model: imageUnsupportedBy })}</div>}
       {resultImages.length > 0 && <ResultImages images={resultImages} isError={isError} />}
 
       {/* ── A file the chat saved to Downloads — always visible ── */}
@@ -1966,6 +1976,13 @@ function PairedResult({ text, isEmpty, isError, pending = false }: {
 }
 
 const USER_TEXT_COLLAPSE_HEIGHT = 220;
+function UserSegments({ text, cwd, onOpenFile }: { text: string; cwd?: string; onOpenFile?: (path: string) => void }) {
+  const segments = useMemo(() => splitSessionReferences(text), [text]);
+  return segments.map((segment, index) => segment.kind === "reference"
+    ? <SessionReferenceBlock key={index} reference={segment} />
+    : <CollapsibleUserText key={index} text={segment.text} cwd={cwd} onOpenFile={onOpenFile} />);
+}
+
 function CollapsibleUserText({ text, cwd, onOpenFile }: {
   text: string;
   cwd?: string;

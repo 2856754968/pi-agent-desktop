@@ -258,6 +258,28 @@ export function collapsesProcessDetails(answer: AssistantMessage | null): boolea
 }
 
 /**
+ * How many of a running `!` command's last lines show under its card, and how many rows
+ * once wrapped: pi's TUI previews `PREVIEW_LINES` (20) and cuts them to as many visual lines.
+ */
+export const LIVE_OUTPUT_PREVIEW_LINES = 20;
+
+/** A running `!` command's last lines (`LIVE_OUTPUT_PREVIEW_LINES`); the page caps their rows. */
+export function liveOutputPreview(output: string): string {
+  return output.replace(/\n+$/, "").split("\n").slice(-LIVE_OUTPUT_PREVIEW_LINES).join("\n");
+}
+
+/** The messages' summed `usage.cost.total`, as their usage lines show it; undefined when none costs anything. */
+export function sumCost(messages: readonly AgentMessage[]): number | undefined {
+  let total = 0;
+  for (const message of messages) {
+    if (message.role !== "assistant") continue;
+    const cost = message.usage?.cost?.total;
+    if (typeof cost === "number" && Number.isFinite(cost) && cost > 0) total += cost;
+  }
+  return total > 0 ? total : undefined;
+}
+
+/**
  * A working step: it calls a tool. A step with thinking alone is not one: it
  * may be all a turn has (cut off by the output limit), and hiding its
  * thinking would hide what happened.
