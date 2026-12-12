@@ -10,6 +10,12 @@
 不要通过重置 fork 到 upstream 的方式更新，也不要让安装器覆盖自定义版本。
 保持 upstream 的提交祖先关系，之后 Git 才能只合并新增的修改。
 
+## 同步桌面 0.9.3
+
+合入 `abcwyc/pi-agent-desktop` 的 v0.9.3（`1aa068001`）。桌面启动时，身份探测无需等待 Pi SDK 加载。调度器和 SDK 预加载延后 3 秒启动，提前收到请求的路由仍可按需加载 SDK。
+
+配置目录由 `lib/agent-dir.ts` 统一解析，沿用 Windows 路径兼容测试。安装包使用 SDK 自带的 bundle，额外保留扩展页脚读取 Git 分支用的 `core/footer-data-provider.js`、`utils/fs-watch.js` 和 `utils/wsl.js`。`scripts/sdk-bundle.test.mjs` 在裁剪后导入该模块，防止后续更新遗漏运行时依赖。Pi SDK 仍为 1.10.0，pi-web 仍为 0.22.2。
+
 ## 同步桌面 0.9.2
 
 合入 `abcwyc/pi-agent-desktop` 的 v0.9.2（`f8521dfbf`），保留 pi-web 0.22.2 和 Pi SDK 1.10.0。

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { getAgentDir } from "./pi-agent-dir";
+import { defaultAgentDir as getAgentDir } from "./agent-dir";
 import lockfile from "proper-lockfile";
 import { replaceFileAtomicSync } from "./atomic-file";
 import { isRecord } from "./is-record";

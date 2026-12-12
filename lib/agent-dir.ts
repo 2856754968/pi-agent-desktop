@@ -2,8 +2,19 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Resolve Pi's settings directory without loading the SDK during server startup. */
-export function getAgentDir(): string {
+/**
+ * The agent directory pi keeps its global files in (`~/.pi/agent/`), resolved
+ * as pi's `getAgentDir()` resolves it: `PI_CODING_AGENT_DIR` when set, read on
+ * every call because `--agent-dir` sets it after modules load.
+ *
+ * It is resolved here instead of through the SDK so that the modules Next.js
+ * instrumentation loads, and so the server's first request, stay off the pi
+ * SDK: importing it opens about a thousand files, which a Windows virus scanner
+ * turns into tens of seconds before the desktop window can appear (#299).
+ * `lib/http-dispatcher.test.mjs` checks this against the SDK's own result, and
+ * `lib/startup-graph.test.mjs` keeps the startup graph free of pi packages.
+ */
+export function defaultAgentDir(): string {
   let configured = process.env.PI_CODING_AGENT_DIR;
   if (!configured) return join(homedir(), ".pi", "agent");
 

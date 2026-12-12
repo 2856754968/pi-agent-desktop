@@ -1,8 +1,10 @@
 import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import * as undici from "undici";
-import { getAgentDir } from "./pi-agent-dir";
 import { readRegularFileText } from "./regular-file";
+import { defaultAgentDir } from "./agent-dir";
+
+export { defaultAgentDir };
 
 export const DEFAULT_HTTP_IDLE_TIMEOUT_MS = 300_000;
 
@@ -41,7 +43,7 @@ function parseHttpIdleTimeoutMs(value: unknown): number | undefined {
  * would reject yields `undefined`, which leaves `configureHttpDispatcher`'s own
  * default in place.
  */
-export function readHttpIdleTimeoutMs(agentDir: string = getAgentDir()): number | undefined {
+export function readHttpIdleTimeoutMs(agentDir: string = defaultAgentDir()): number | undefined {
   let text: string | undefined;
   try {
     text = readRegularFileText(join(agentDir, "settings.json"));
