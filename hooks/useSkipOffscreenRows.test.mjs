@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { createJiti } from "jiti";
+import { createHookLoader } from "./__fixtures__/hook-loader.mjs";
 
 // The layout half of #1808 needs a browser (the headless repro in the commit
 // messages): a row whose child's margin collapsed through its edge grew by that
@@ -83,9 +83,9 @@ globalThis.MutationObserver = class {
   disconnect() {}
 };
 
-const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
+const jiti = createHookLoader(import.meta.url);
 const { skipOffscreenRows } = await jiti.import("./useSkipOffscreenRows.ts");
-const { setFontWeight } = await jiti.import("./useFontPreferences.ts");
+const { useChatAppearance } = await jiti.import("@/hooks/useChatAppearance");
 
 function transcript() {
   observers.intersection.clear();
@@ -166,7 +166,7 @@ test("a font change, and a font that finished loading, re-measure every skipped 
   const { first, second, far, report, layoutFrame, cleanup } = transcript();
   report(far, [first, second], false);
   first.height = 90;
-  setFontWeight("ui", 600);
+  useChatAppearance().setFontSize(18);
   assert.equal(first.style.contentVisibility, undefined);
   assert.equal(second.style.contentVisibility, undefined);
   layoutFrame();
@@ -178,7 +178,7 @@ test("a font change, and a font that finished loading, re-measure every skipped 
   assert.equal(first.style.containIntrinsicBlockSize, "95px");
 
   cleanup();
-  setFontWeight("ui", 400);
+  useChatAppearance().setFontSize(14);
   assert.equal(first.style.containIntrinsicBlockSize, undefined, "a detached transcript no longer listens");
 });
 

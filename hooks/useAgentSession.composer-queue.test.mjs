@@ -16,6 +16,8 @@ function callback(name, overrides = {}) {
   find(source); assert.ok(node);
   const env = {
     Error, TypeError, mergeComposerQueueSnapshot,
+    beginComposerDelivery: () => ({ id: 'submission', update() {}, isCurrent: () => true }),
+    refreshContextUsage() {},
     sessionIdRef: { current: 'session-a' }, sessionGenerationRef: { current: 1 },
     editEntryId: null, composerDraftKey: 'session-a', addNotice() {}, restoreSubmission() {}, setQueuedMessages() {},
     ...overrides,
@@ -24,8 +26,9 @@ function callback(name, overrides = {}) {
 }
 test('ordinary streaming send enters the editable outbox with images', async () => {
   const calls = [];
-  const { run } = callback('handleFollowUp', { sendAgentCommand: async (sid, body) => calls.push({ sid, body }) });
+  const { run } = callback('handleFollowUp', { sendComposerCommand: async (sid, id, body) => { calls.push({ sid, id, body }); return { outcome: 'accepted' }; } });
   await run('later', [{ data: 'aGVsbG8=', mimeType: 'image/png' }]);
+  assert.equal(calls[0].id, 'submission');
   assert.equal(calls[0].sid, 'session-a');
   assert.equal(calls[0].body.type, 'queue_composer');
   assert.equal(calls[0].body.images[0].type, 'image');
@@ -58,15 +61,15 @@ test('an edit response arriving after a session switch restores A without changi
   assert.equal(restores[0][2], 'session-a');
 });
 test('an explicit queue rejection restores the submission; an ambiguous transport error does not duplicate it', async () => {
-  for (const error of [Object.assign(new Error('rejected'), { status: 500 }), new TypeError('network lost')]) {
+  for (const outcome of ['rejected', 'unconfirmed']) {
     const restores = [], notices = [];
     const { run } = callback('handleFollowUp', {
-      sendAgentCommand: async () => { throw error; },
+      sendComposerCommand: async () => ({ outcome, error: new Error('rejected') }),
       restoreSubmission: (...args) => restores.push(args), addNotice: item => notices.push(item),
     });
     await run('recoverable');
-    assert.equal(restores.length, 'status' in error ? 1 : 0);
-    assert.equal(notices.length, 1);
+    assert.equal(restores.length, outcome === 'rejected' ? 1 : 0);
+    assert.equal(notices.length, outcome === 'rejected' ? 1 : 0);
   }
 });
 test('send/delete actions never put the message into the editor', async () => {

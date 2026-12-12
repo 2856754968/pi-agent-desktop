@@ -15,12 +15,12 @@ const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const source = "@startuml\nAlice -> Bob: Hello!\n@enduml";
 
 function render(element) {
-  return renderToStaticMarkup(React.createElement(I18nProvider, null, element));
+  return renderToStaticMarkup(React.createElement(I18nProvider, { initialLocale: "en" }, element));
 }
 
 test("PlantUmlBlock shows the source and a button naming plantuml.com, sending nothing", () => {
   const html = render(React.createElement(PlantUmlBlock, { code: source, lang: "plantuml" }));
-  assert.match(html, /Alice -&gt; Bob/);
+  assert.match(html.replace(/<[^>]*>/g, ""), /Alice -&gt; Bob/);
   assert.match(html, /<button[^>]*title="Render on plantuml.com"[^>]*>Render on plantuml.com<\/button>/);
   assert.doesNotMatch(html, /<img|plantuml\.com\/plantuml/);
 });

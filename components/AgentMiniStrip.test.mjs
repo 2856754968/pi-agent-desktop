@@ -33,7 +33,7 @@ const members = [
 ];
 
 function render(selectedSessionId, locked = false) {
-  return renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(AgentMiniStrip, {
+  return renderToStaticMarkup(React.createElement(I18nProvider, { initialLocale: "en" }, React.createElement(AgentMiniStrip, {
     rootSession: root, members, selectedSessionId, runningSessionIds: new Set(["b"]), onSelectSession() {}, locked, onToggleLock() {},
   })));
 }

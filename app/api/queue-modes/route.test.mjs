@@ -21,6 +21,7 @@ const jiti = createJiti(import.meta.url, {
   moduleCache: false,
 });
 const { GET, PUT } = await jiti.import("./route.ts");
+const { AgentEventLog } = await jiti.import("@/lib/agent-event-log.ts");
 const { AgentSessionWrapper } = await jiti.import("@/lib/rpc-manager.ts");
 
 const settingsPath = path.join(agentDir, "settings.json");
@@ -45,6 +46,7 @@ function liveSession(cwd, alive = true) {
   return Object.assign(Object.create(AgentSessionWrapper.prototype), {
     isAlive: () => alive,
     events,
+    eventLog: new AgentEventLog(),
     listeners: new Set([(event) => events.push(event)]),
     inner: {
       settingsManager,

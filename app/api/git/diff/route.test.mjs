@@ -93,7 +93,7 @@ test("refuses missing descendants of an outside or dangling junction", async () 
   assert.equal((await request(root, filePath)).status, 403);
 });
 
-test("allows a Windows junction after its target is explicitly allowed", { skip: process.platform !== "win32" }, async () => {
+test("an allowed Windows junction does not make an external file part of the repository", { skip: process.platform !== "win32" }, async () => {
   const root = fixture();
   const outside = fs.mkdtempSync(path.join(base, "allowed-outside-"));
   fs.writeFileSync(path.join(outside, "notes.txt"), "explicitly allowed text\n");
@@ -104,9 +104,12 @@ test("allows a Windows junction after its target is explicitly allowed", { skip:
   const response = await request(root, filePath);
   assert.equal(response.status, 200);
   const result = await response.json();
-  assert.equal(result.supported, true);
-  assert.equal(result.status, "untracked");
-  assert.ok(result.patch.includes("+explicitly allowed text"));
+  assert.deepEqual(result, { supported: false });
+  // An allowed target with its own checkout can supply a real diff.
+  git(outside, "init", "--quiet");
+  const trackedRoot = await (await request(root, filePath)).json();
+  assert.equal(trackedRoot.status, "untracked");
+  assert.ok(trackedRoot.patch.includes("+explicitly allowed text"));
 });
 
 test("returns ordinary modified and untracked text diffs", async () => {

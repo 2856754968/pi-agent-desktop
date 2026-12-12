@@ -21,7 +21,7 @@ const { clearDraft, getDraft, mergeRestoredSubmissionDraft, mergeRestoredSubmiss
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 
 function renderWithI18n(element) {
-  return renderToStaticMarkup(React.createElement(I18nProvider, null, element));
+  return renderToStaticMarkup(React.createElement(I18nProvider, { initialLocale: "en" }, element));
 }
 
 test("renders the upstream model error", () => {
@@ -284,7 +284,7 @@ test("renders the upstream model error", () => {
   const html = renderToStaticMarkup(
     React.createElement(
       I18nProvider,
-      null,
+      { initialLocale: "en" },
       React.createElement(ModelErrorBanner, {
         error: "Invalid models.json schema:\nproviders.custom.models.0.id must not be empty",
       }),
@@ -299,7 +299,7 @@ test("renders the upstream model error", () => {
 test("does not render an empty model error", () => {
   assert.equal(
     renderToStaticMarkup(
-      React.createElement(I18nProvider, null, React.createElement(ModelErrorBanner, { error: null })),
+      React.createElement(I18nProvider, { initialLocale: "en" }, React.createElement(ModelErrorBanner, { error: null })),
     ),
     "",
   );
@@ -309,7 +309,7 @@ test("renders enabledModels scope warnings", () => {
   const html = renderToStaticMarkup(
     React.createElement(
       I18nProvider,
-      null,
+      { initialLocale: "en" },
       React.createElement(ModelScopeWarningBanner, {
         warnings: [
           { code: "no-match", pattern: "ghost-gateway/*", message: 'No models match pattern "ghost-gateway/*"' },
@@ -325,7 +325,7 @@ test("keeps the model selector visible when a model error leaves no options", ()
   const html = renderToStaticMarkup(
     React.createElement(
       I18nProvider,
-      null,
+      { initialLocale: "en" },
       React.createElement(ChatInput, {
         onSend() {},
         onAbort() {},
@@ -346,7 +346,7 @@ test("renders the read-only tool preset as the active selection", () => {
   const html = renderToStaticMarkup(
     React.createElement(
       I18nProvider,
-      null,
+      { initialLocale: "en" },
       React.createElement(ChatInput, {
         onSend() {},
         onAbort() {},
@@ -366,7 +366,7 @@ test("renders the empty tool preset as Chat only", () => {
   const html = renderToStaticMarkup(
     React.createElement(
       I18nProvider,
-      null,
+      { initialLocale: "en" },
       React.createElement(ChatInput, {
         onSend() {},
         onAbort() {},
@@ -385,7 +385,7 @@ test("renders the compact composer with the standard Send button and no session 
   const html = renderToStaticMarkup(
     React.createElement(
       I18nProvider,
-      null,
+      { initialLocale: "en" },
       React.createElement(ChatInput, {
         onSend() {},
         onAbort() {},
@@ -406,7 +406,7 @@ test("shows and locks the optimistic model while a switch is pending", () => {
   const html = renderToStaticMarkup(
     React.createElement(
       I18nProvider,
-      null,
+      { initialLocale: "en" },
       React.createElement(ChatInput, {
         onSend() {},
         onAbort() {},
@@ -445,7 +445,7 @@ test("renders the shared field model selector as a disabled gray control", () =>
   const html = renderToStaticMarkup(
     React.createElement(
       I18nProvider,
-      null,
+      { initialLocale: "en" },
       React.createElement(ModelSelector, {
         options: [{ provider: "openai", modelId: "gpt-5.6-sol", name: "GPT-5.6 Sol" }],
         value: null,
@@ -510,7 +510,7 @@ test("an upward menu never opens underneath the app topbar (#63)", () => {
 
 test("file mention menu applies the measured upward height cap", () => {
   const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
-  const start = source.indexOf("{atMenuOpen && atQuery !== null && (() => {");
+  const start = source.indexOf("{!extensionUiOpen && atMenuOpen && atQuery !== null && (() => {");
   assert.notEqual(start, -1);
   const block = source.slice(start, start + 4000);
   assert.match(block, /ref=\{atMenuRef\}/);
@@ -694,17 +694,18 @@ function chatInputCallback(name, context) {
 }
 
 test("while a run streams, a bare /mcp opens Settings or is queued as before", async () => {
-  const run = async (value, handled, { mode = "steer", images = [], references = [] } = {}) => {
-    const calls = { builtin: [], prompts: [], steered: [], steered: [], cleared: 0 };
+  const run = async (value, handled, { mode = "steer", images = [] } = {}) => {
+    const calls = { builtin: [], prompts: [], steered: [], cleared: 0 };
     const sendQueued = chatInputCallback("sendQueued", {
       value,
       attachedFilesRef: { current: [] }, composeMessageWithAttachedFiles,
       attachedImages: images,
-      attachedReferencesRef: { current: references },
-      withSessionReferences: (text) => text,
       onAudioUnlock() {},
       clearInput() { calls.cleared += 1; },
-      async submitResolvedMessage(message, images, submit) { submit(message, images.length ? images : undefined); calls.cleared += 1; },
+      async submitResolvedMessage(message, images, submit) {
+        submit(message, images.length ? images : undefined);
+        calls.cleared += 1;
+      },
       onBuiltinCommand: async () => ({ handled }),
       canRunBuiltinSlashCommandWhileStreaming,
       isBareMcpCommand,
@@ -712,7 +713,7 @@ test("while a run streams, a bare /mcp opens Settings or is queued as before", a
       sessionMentionTargetsRef: { current: new Map() },
       runBuiltinCommand: async (message) => { calls.builtin.push(message); return handled; },
       onPromptWithStreamingBehavior: (message, behavior, attached) => calls.prompts.push([message, behavior, attached?.length ?? 0]),
-      onSteer() { throw new Error("slash messages are prompts"); },
+      onSteer: message => calls.steered.push(message),
       onFollowUp: (message, attached) => calls.prompts.push([message, "followUp", attached?.length ?? 0]),
     });
     sendQueued(mode);
@@ -730,11 +731,10 @@ test("while a run streams, a bare /mcp opens Settings or is queued as before", a
   assert.deepEqual(await run("/mcp", true, { images: [{}] }), { builtin: [], prompts: [["/mcp", "steer", 1]], steered: [], cleared: 1 });
   // The composer's own built-ins are unchanged.
   assert.deepEqual(await run("/copy", true), { builtin: ["/copy"], prompts: [], steered: [], cleared: 0 });
-  // A steer or follow-up carries the composer's session chips, even alone.
-  const reference = { id: "11111111-2222-3333-4444-555555555555", title: "old chat" };
+  // Session references are inline tokens. Both paths go through submitResolvedMessage.
   const token = "[old chat](#session:11111111-2222-3333-4444-555555555555)";
-  assert.deepEqual(await run("see this", false, { references: [reference] }), { builtin: [], prompts: [], steered: [`see this\n\n${token}`], cleared: 1 });
-  assert.deepEqual(await run("", false, { mode: "followup", references: [reference] }), { builtin: [], prompts: [], steered: [token], cleared: 1 });
+  assert.deepEqual(await run("see this\n\n" + token, false), { builtin: [], prompts: [], steered: ["see this\n\n" + token], cleared: 1 });
+  assert.deepEqual(await run(token, false, { mode: "followup" }), { builtin: [], prompts: [[token, "followUp", 0]], steered: [], cleared: 1 });
 });
 
 test("handleSend lets a handled /mcp through while streaming and sends an unowned one when idle", async () => {
@@ -897,7 +897,7 @@ test("renders compact errors above the input as a wrapping alert", () => {
   const html = renderToStaticMarkup(
     React.createElement(
       I18nProvider,
-      null,
+      { initialLocale: "en" },
       React.createElement(ChatInput, {
         onSend() {},
         onAbort() {},
@@ -949,7 +949,7 @@ test("renders image warnings for known text-only defaults without an explicit mo
       const html = renderToStaticMarkup(
         React.createElement(
           I18nProvider,
-          null,
+          { initialLocale: "en" },
           React.createElement(ChatInput, {
             onSend() {},
             onAbort() {},

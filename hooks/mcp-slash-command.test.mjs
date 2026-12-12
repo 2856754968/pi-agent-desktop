@@ -74,7 +74,9 @@ function hook({ commands = [], pending = null, getCommands = async () => ({ comm
     },
     setIsCompacting: () => {},
     // The stream a fresh composer holds meanwhile is session-start-dialog.test.mjs's.
-    withSessionStartStream: (_sid, request) => request(),
+    sessionPropIdRef: { current: "session-1" },
+    sessionHookMountedRef: { current: true },
+    commandStreamHolds: { current: new Map() },
     console: { error: (...args) => calls.errors.push(args) },
   };
   for (const name of CALLBACKS) scope[name] = compiled[name](scope);

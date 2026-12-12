@@ -1,15 +1,12 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { createJiti } from "jiti";
+import { createHookLoader, renderHook } from "./__fixtures__/hook-loader.mjs";
 
 // Paging upward in a session widens the loaded window beyond the server's
 // default tail. Switching away and back while the session's revision is
 // unchanged must keep the wider window — with `messages`, `entryIds`, and the
 // pagination cursor staying aligned both in hook state and in the cached view.
-const shimPath = fileURLToPath(new URL("./__fixtures__/react-hook-shim.mjs", import.meta.url));
-const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { react: shimPath } });
-const { renderHook } = await import(pathToFileURL(shimPath).href);
+const jiti = createHookLoader(import.meta.url);
 const { useAgentSession } = await jiti.import("./useAgentSession.ts");
 const { deleteSessionViewSnapshot, getSessionViewSnapshot, setSessionViewSnapshot } = await jiti.import("@/lib/session-view-cache");
 

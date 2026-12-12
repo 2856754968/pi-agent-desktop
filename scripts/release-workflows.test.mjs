@@ -163,6 +163,14 @@ test("the manifest job only publishes when every platform succeeded", async () =
   assert.match(manifestJob, /--draft=false --latest --prerelease=false/);
 });
 
+test("desktop test build produces only the Windows x64 NSIS installer", async () => {
+  const workflow = await readText(join(root, ".github", "workflows", "desktop-test-build.yml"), "utf8");
+  assert.match(workflow, /runs-on: windows-latest/);
+  assert.match(workflow, /npx tauri build --target x86_64-pc-windows-msvc --bundles nsis/);
+  assert.match(workflow, /src-tauri\/target\/x86_64-pc-windows-msvc\/release\/bundle\/nsis\/\*\.exe/);
+  assert.doesNotMatch(workflow, /matrix:|macos-|ubuntu-|\.dmg|\.deb/);
+});
+
 test("release workflow publishes Apple Silicon, Intel Mac, Linux x64, and Windows x64 installers", async () => {
   const workflow = await readText(
     join(root, ".github", "workflows", "release.yml"),

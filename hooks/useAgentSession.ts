@@ -1,5 +1,6 @@
 "use client";
 
+import { createShownNotices, extensionErrorMessage } from "@/lib/startup-issues";
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useReducer } from "react";
 import type {
   AgentMessage,
@@ -527,6 +528,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // Size of the run in flight, reported with onAgentEnd (the star prompt's "complex task").
   const runStatsRef = useRef<{ startedAt: number; toolCalls: number } | null>(null);
   const pendingInitialScrollTopRef = useRef<number | null>(null);
+  const commandStreamHolds = useRef(new Map<string, number>());
   const sessionPropIdRef = useRef<string | null>(session?.id ?? null);
   // False while the session carries no tool selection of its own, so its loadout
   // follows settings.json defaultTools and the picker must say so rather than
@@ -611,6 +613,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         && endedSessionRef.current !== sid
         && (
           agentRunningRef.current
+          || commandStreamHolds.current.has(sid)
           || eventStreamGraceActiveRef.current
           || (sessionPropIdRef.current === sid && !eventStreamReleasedRef.current)
         )
@@ -1288,7 +1291,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (current()) replaceSlashCommands([]);
         return [] as SlashCommandInfo[];
       }
+      if (!current() || sessionIdRef.current !== sid || !sessionHookMountedRef.current) return null;
       setSlashCommandsLoading(true);
+      // A fresh composer has no selected-session stream. session_start can
+      // block get_commands on a dialog, including after a tool change.
+      const holds = commandStreamHolds.current;
+      const temporary = !sessionPropIdRef.current;
+      if (temporary) {
+        holds.set(sid, (holds.get(sid) ?? 0) + 1);
+        eventConnectionRef.current?.maintain(sid);
+      }
       try {
         const data = await sendAgentCommand<SlashCommandsResponse>(sid, { type: "get_commands" });
         const commands = data?.commands ?? [];
@@ -1299,6 +1311,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (current()) replaceSlashCommands([]);
         return null;
       } finally {
+        if (temporary) {
+          const remaining = (holds.get(sid) ?? 1) - 1;
+          if (remaining) holds.set(sid, remaining);
+          else {
+            holds.delete(sid);
+            if (sessionIdRef.current === sid && !sessionPropIdRef.current && !agentRunningRef.current && !bashRunningRef.current && !eventStreamGraceActiveRef.current) {
+              eventConnectionRef.current?.close();
+            }
+          }
+        }
         // A newer request under way keeps the palette's "Loading" until it answers.
         if (current() || !slashCommandsLoadRef.current) setSlashCommandsLoading(false);
       }
@@ -1477,10 +1499,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         id: request.id,
         ...response,
       });
+      if (sessionIdRef.current === sid && !sessionPropIdRef.current && sessionHookMountedRef.current) {
+        const state = await sendAgentCommand<AgentStateResponse>(sid, { type: "get_state" });
+        if (sessionIdRef.current !== sid || sessionPropIdRef.current || !sessionHookMountedRef.current) return;
+        syncLiveModel(state);
+        if (state?.model && !newSessionModelOverrideRef.current) {
+          setNewSessionDefaultModel({ provider: state.model.provider, modelId: state.model.id });
+        }
+      }
     } catch (e) {
-      console.error("Failed to send extension UI response:", e);
+      console.error("Failed to answer extension UI or refresh session state:", e);
     }
-  }, []);
+  }, [syncLiveModel]);
 
   const sendExtensionCustomInput = useCallback(async (request: ExtensionUiCustomRequest, data: string) => {
     const sid = sessionIdRef.current;
@@ -1553,6 +1583,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     sessionId: session?.id ?? null, sessionIdRef, loadSession, addNotice, t,
   });
 
+  const [isFirstNoticeShowing] = useState(createShownNotices);
   const handleExtensionUiRequest = useCallback((request: ExtensionUiRequest) => {
     if (isBlockingExtensionUiRequest(request)) onAttentionNeeded?.(request);
 
@@ -1564,6 +1595,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setExtensionDialogs((queue) => enqueueExtensionUiRequest(queue, request));
         break;
       case "notify": {
+        if (!isFirstNoticeShowing(request.id)) break;
         addNotice({
           id: request.id,
           message: request.message,
@@ -1599,7 +1631,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           : upsertExtensionUiRequest(queue, request));
         break;
     }
-  }, [addNotice, onAttentionNeeded, opts.chatInputRef]);
+  }, [addNotice, isFirstNoticeShowing, onAttentionNeeded, opts.chatInputRef]);
 
   const settleUiStage = useCallback(() => {
     const wasRunning = agentRunningRef.current;
@@ -1989,7 +2021,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       case "extension_error":
         addNotice({
           type: "error",
-          message: (event.error as string | undefined) ?? "Extension command failed",
+          message: extensionErrorMessage(event.extensionPath, String(event.error || "Extension command failed")),
         });
         break;
       case "message_start":
@@ -2862,10 +2894,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (agentRunningRef.current || bashRunningRef.current) {
             return complete({ handled: true, error: "Cannot clone while the session is running" });
           }
-          const result = await sendAgentCommand<{ cancelled?: boolean; newSessionId?: string }>(sid, {
+          const result = await sendAgentCommand<{ cancelled?: boolean; byExtension?: boolean; newSessionId?: string }>(sid, {
             type: "clone",
             leafId: activeLeafId,
           });
+          if (result?.cancelled && result.byExtension) return { handled: true };
           if (result?.cancelled || !result?.newSessionId) {
             return complete({ handled: true, error: "Cannot clone an empty or unsaved session" });
           }
@@ -3092,6 +3125,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setExtensionCustomUis([]);
         setWebCardFallbacks(new Set());
         sessionIdRef.current = activeSessionId;
+        setCommandSessionId(activeSessionId);
         if (result?.recreated && sessionPropIdRef.current === activeSessionId) {
           maintainEventsConnected(activeSessionId);
         }

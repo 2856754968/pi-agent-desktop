@@ -143,7 +143,7 @@ export async function checkThemes({ browser, base }) {
     }
     // The fork has no topbar theme/language menus (declined upstream UI); the
     // Settings radios above are the only theme control.
-    if (width === 1440) {
+    if (desktop) {
       await openSettings();
       await page.getByRole("radio", { name: "Dark", exact: true }).locator("..").click();
       await expectTheme("dark");
@@ -155,10 +155,9 @@ export async function checkThemes({ browser, base }) {
           .map((key) => [key, style.getPropertyValue(`--${key}`).trim()]));
       });
       assert.deepEqual(darkSurfaces, {
-        bg: "#19191a", "workbench-bg": "#242424",
-        "surface-elevated": "#262626", "menu-selection-color": darkSurfaces["menu-selection-color"],
-      }, "The palette keeps its neutral graphite surfaces in dark mode");
-      assert.ok(["#6b93ff", "AccentColor"].includes(darkSurfaces["menu-selection-color"]), "Selection colour is the system accent or its blue fallback");
+        bg: "#191919", "workbench-bg": "#191919",
+        "surface-elevated": "#282828", "menu-selection-color": "#eaa088",
+      }, "The desktop Claude preset keeps its dark surfaces and menu selection colour");
     }
     assert.deepEqual(errors, []);
     console.log(`PASS ${width}px: palettes, contrast, persistence, system preference, keyboard navigation`);

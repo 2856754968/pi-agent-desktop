@@ -4666,13 +4666,11 @@ export async function startRpcSession(
     // before the SDK restores the saved model from the session file.
     // Gate untrusted project extensions so opening a repository does not run
     // its .pi/extensions code automatically (see lib/project-trust.ts, #236).
-    const trustReloadOptions = subagentResources
-      ? subagentLoadsResources
-        ? projectTrustReloadOptions(sessionCwd, agentDir)
-        : undefined
-      : chatOnly || chatWorkspace
-        ? undefined
-        : projectTrustReloadOptions(sessionCwd, agentDir);
+    // Reopened children still read project settings even when their profile
+    // disables extensions and tools. Keep the same trust decision as at launch.
+    const trustReloadOptions = !subagentResources && (chatOnly || chatWorkspace)
+      ? undefined
+      : projectTrustReloadOptions(sessionCwd, agentDir);
     // The chat policy reads the session's own skills and cwd, which exist only once the
     // session does, so the extension reaches them through this ref.
     // Reading a file the user names and saving to Downloads act on this computer, so they

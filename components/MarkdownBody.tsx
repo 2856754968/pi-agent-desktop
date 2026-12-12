@@ -17,6 +17,7 @@ import { copyText } from "@/lib/clipboard";
 import { ImagePreview } from "./ImagePreview";
 import { MermaidBlock, CodeBlock } from "./MermaidBlock";
 import { HtmlPreviewBlock } from "./HtmlPreviewBlock";
+import { PlantUmlBlock } from "./PlantUmlBlock";
 import { ChartBlock } from "./ChartBlock";
 import { CHART_FENCE_LANGS } from "@/lib/chart-spec";
 import { htmlPreviewKind } from "@/lib/html-preview";
@@ -267,6 +268,9 @@ function buildComponents(
             />
           );
         }
+        if (lang === "plantuml" || lang === "puml") {
+          return <PlantUmlBlock code={raw.replace(/\n$/, "")} lang={lang} isStreaming={isStreaming} />;
+        }
         if (CHART_FENCE_LANGS.has(lang)) {
           return <ChartBlock code={raw.replace(/\n$/, "")} isStreaming={isStreaming} fixable={assistantText} />;
         }
@@ -321,7 +325,7 @@ function buildComponents(
         return (
           <MarkdownLinkContext.Provider value={true}>
             <a
-              href={href}
+              href={href || undefined}
               {...props}
               target="_blank"
               rel="noopener noreferrer"

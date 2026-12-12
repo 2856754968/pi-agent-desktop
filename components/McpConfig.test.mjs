@@ -24,7 +24,7 @@ const h = React.createElement;
 const messages = englishMessages;
 
 function render(element) {
-  return renderToStaticMarkup(h(I18nProvider, null, element));
+  return renderToStaticMarkup(h(I18nProvider, { initialLocale: "en" }, element));
 }
 
 function decode(html) {
@@ -390,7 +390,7 @@ test("the container passes Trust to the notice and reloads in place when the pag
   assert.match(source, /onTrustProject=\{onTrustProject\}/);
   // A new decision loads the panel again without remounting it, so the selection stays.
   assert.match(source, /const trustKey = projectTrustReloadKey\(trust\);\n\s*useEffect\(\(\) => \{\n\s*void refresh\(\);[\s\S]*?\}, \[refresh, trustKey\]\);/);
-  assert.match(source, /import \{ projectTrustReloadKey \} from "\.\/settings-ui-helpers";/);
+  assert.match(source, /import \{ projectTrustReloadKey, scopeLabel \} from "\.\/settings-ui-helpers";/);
   // The container renders with the page's status and handler without fetching anything itself.
   assert.match(text(render(h(McpConfig, { cwd: "/Users/me/repo", trust: untrusted, onTrustProject() {}, onClose() {}, embedded: true }))), /Loading\.\.\./);
 });
@@ -576,7 +576,7 @@ test("a failed save is shown with its reason on every platform", () => {
   // Unlike the PowerShell switch in General, nothing here waits for the platform.
   assert.doesNotMatch(source, /isWindows/);
   // The error line has its own color.
-  assert.match(cssSource, /\.mcp-config-line\.is-error \{[\s\S]*?color: #ef4444;/);
+  assert.match(cssSource, /\.mcp-config-line\.is-error \{[\s\S]*?color: var\(--danger\);/);
 });
 
 test("a trusted project whose defaultTools decides Code mode is named in the pane", () => {
@@ -632,10 +632,12 @@ test("the container starts loading and remembers the selection per project", () 
   // Two writes, both in the helpers: the Code mode choice through the tools settings route, and
   // the servers' changes through the MCP route; and the Test request, which writes no file.
   assert.doesNotMatch(source, /method:/);
-  assert.deepEqual([...helperSource.matchAll(/method: "([A-Z]+)"/g)].map((match) => match[1]), ["PUT", "POST", "POST"]);
-  assert.match(helperSource, /fetchImpl\("\/api\/tools\/settings", \{\n\s*method: "PUT",/);
-  assert.match(helperSource, /fetchImpl\("\/api\/mcp", \{\n\s*method: "POST",/);
-  assert.match(helperSource, /fetchImpl\("\/api\/mcp\/test", \{\n\s*method: "POST",/);
+  const requests = [...helperSource.matchAll(/requestMcpJson\("([^"]+)", jsonRequest\("([A-Z]+)"/g)];
+  assert.deepEqual(requests.map(([, url, method]) => [method, url]), [
+    ["PUT", "/api/tools/settings"],
+    ["POST", "/api/mcp"],
+    ["POST", "/api/mcp/test"],
+  ]);
   assert.doesNotMatch(source, /style=\{/);
 });
 
@@ -668,10 +670,10 @@ test("the Code mode pane's budget field saves a whole number, or empty for pi's 
   assert.match(input(unset), /inputMode="numeric"/);
   // Nothing typed yet: nothing to save.
   assert.match(save(unset), /disabled=""/);
-  assert.match(text(unset), /Turns on when an MCP server that uses code mode connects\. Tool list budget tokens Save Tokens the code mode section of the system prompt may spend on tool declarations; scripts look up the rest with api\(\)\. Leave empty for pi's default, 3000\. Sandbox/);
+  assert.match(text(unset), /Turns on when an MCP server that uses code mode connects\. Tool list budget tokens Save Tokens the code mode description may spend listing tools; scripts find the rest with searchTools\(\)\. Leave empty for pi's default, 3000\. Sandbox/);
   // The hint describes the field.
   const hintId = input(unset).match(/aria-describedby="([^"]+)"/)[1];
-  assert.match(decode(unset), new RegExp(`<span id="${hintId}" class="mcp-config-line">Tokens the code mode section`));
+  assert.match(decode(unset), new RegExp(`<span id="${hintId}" class="mcp-config-line">Tokens the code mode description`));
   assert.match(input(codemodeView(info({ ...budget, value: 1000 }))), /value="1000"/);
 
   // While a budget save is on its way, the field keeps focus (read-only, not disabled), Save waits, and the
@@ -887,7 +889,7 @@ test("the exposure dropdown waits like a switch and is saved through the MCP rou
   const html = validated({ data: { mcp: { available: false, reason: "operator-disabled", error: "x" } } });
   const select = exposureSelect(html);
   assert.match(select.tag, /disabled=""/);
-  const { noteId } = detailControls(html);
+  const noteId = noticeIdOf(html, "MCP is off");
   assert.match(select.tag, new RegExp(`aria-describedby="[^"]* ${noteId}"`));
   // Only a different value is sent, as a change through POST /api/mcp, and focus comes back to the dropdown.
   assert.match(source, /if \(exposure !== server\.exposure\) onExposureChange\(server, exposure\);/);
@@ -1293,18 +1295,17 @@ test("Test is disabled where the route would refuse it, and points at the visibl
     assert.match(button.attributes, /disabled=""/);
     const id = button.attributes.match(/aria-describedby="([^"]+)"/)?.[1];
     assert.ok(id, "the disabled button points at its reason");
+    if (decode(html).includes(`<div id="${id}" role="status"`)) {
+      return id;
+    }
     return value.match(new RegExp(`<span id="${id}" class="mcp-config-line is-dim">([^<]*)</span>`))?.[1];
   };
   const untrusted = { cwd: "/Users/me/repo", trust: { requiresTrust: true, trusted: false, decision: null, inherited: false } };
   const projectServer = { scope: "project", sourcePath: "/Users/me/repo/.pi/mcp.json", transport: "stdio", url: undefined, command: "node" };
-  assert.equal(
-    reason(testView(projectServer, { data: { files: [globalFile, projectFile], project: untrusted }, view: { cwd: "/Users/me/repo" } })),
-    "This project is not trusted, so Pi Web does not start its servers.",
-  );
-  assert.equal(
-    reason(testView({}, { data: { mcp: { available: false, reason: "operator-disabled", error: "x" } } })),
-    "MCP is off on this Pi Web server, so it tests no server.",
-  );
+  const blocked = testView(projectServer, { data: { files: [globalFile, projectFile], project: untrusted }, view: { cwd: "/Users/me/repo" } });
+  assert.equal(reason(blocked), noticeIdOf(blocked, "This project is not trusted"));
+  const off = testView({}, { data: { mcp: { available: false, reason: "operator-disabled", error: "x" } } });
+  assert.equal(reason(off), noticeIdOf(off, "MCP is off"));
   assert.equal(reason(testView({ invalidError: "legacy SSE" })), "Pi refuses this entry, so there is nothing to test.");
   assert.equal(
     reason(testView({ webPasswordField: { kind: "header", name: "Authorization" } })),

@@ -9,7 +9,7 @@ const { ChartBlock, rowChartHeight } = await jiti.import("./ChartBlock.tsx");
 const { MarkdownBody } = await jiti.import("./MarkdownBody.tsx");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 
-const render = (element) => renderToStaticMarkup(React.createElement(I18nProvider, null, element));
+const render = (element) => renderToStaticMarkup(React.createElement(I18nProvider, { initialLocale: "en" }, element));
 const spec = JSON.stringify({ type: "bar", title: "Latency", items: [{ label: "A", value: 3 }] });
 
 test("a streaming chart shows its source: the JSON is not complete yet", () => {

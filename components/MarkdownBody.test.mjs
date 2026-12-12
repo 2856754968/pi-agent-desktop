@@ -479,7 +479,7 @@ test("a marker on its own line leaves no empty paragraph and unknown markers sta
 
   const plain = renderMarkdown("> [!INFO]\n> text");
   assert.doesNotMatch(plain, /markdown-alert/);
-  assert.match(plain, /<blockquote>/);
+  assert.match(plain, /<blockquote dir="auto">/);
 });
 
 test("alert markers inside lists stay ordinary quotes", () => {
@@ -499,7 +499,7 @@ test("an audio or video file a reply links as an image plays in place (C9)", () 
 
 test("a display formula carries a Copy button for its LaTeX (C8)", () => {
   const html = renderMarkdown("$$\nE = mc^2\n$$");
-  assert.match(html, /<div class="markdown-math-display">[\s\S]*class="katex-display"[\s\S]*<button type="button" class="markdown-code-action markdown-math-copy">Copy<\/button><\/div>/);
+  assert.match(html, /<div class="markdown-math-display" dir="ltr">[\s\S]*class="katex-display"[\s\S]*<button type="button" class="markdown-code-action markdown-math-copy">Copy<\/button><\/div>/);
   // Inline math has no button.
   assert.doesNotMatch(renderMarkdown("Energy is $E = mc^2$ here."), /markdown-math-copy/);
 });

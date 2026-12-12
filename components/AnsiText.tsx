@@ -16,6 +16,6 @@ import { TUI_CURSOR_MARKER_RE } from "@/lib/ansi";
  */
 
 export function AnsiText({ text }: { text: string }) {
-  const html = useMemo(() => new AnsiUp().ansi_to_html(text), [text]);
+  const html = useMemo(() => new AnsiUp().ansi_to_html(text.replace(TUI_CURSOR_MARKER_RE, "")), [text]);
   return <span dangerouslySetInnerHTML={{ __html: html }} />;
 }

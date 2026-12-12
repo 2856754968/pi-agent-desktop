@@ -2,38 +2,16 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createJiti } from "jiti";
+import ts from "typescript";
 
 const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconfigPaths: true });
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
-const { DiffView, SplitDiffView, highlightedSourceView, lightweightSourceRows } = await jiti.import("./FileViewer.tsx");
-const {
-  FILE_CODE_STYLE,
-  FILE_LINE_NUMBER_STYLE,
-  FILE_PINNED_LINE_NUMBER_STYLE,
-  SOURCE_HIGHLIGHT_MAX_LINES,
-  SPLIT_DIFF_MIN_WIDTH,
-  fileHasPreview,
-  fileSourceView,
-} = await jiti.import("@/lib/file-viewer-source");
-const { HTML_PREVIEW_MAX_BYTES } = await jiti.import("@/lib/file-types");
+const { SplitDiffView } = await jiti.import("./FileViewer.tsx");
+const { SPLIT_DIFF_MIN_WIDTH } = await jiti.import("@/lib/file-viewer-source");
 
 const source = await readFile(new URL("./FileViewer.tsx", import.meta.url), "utf8");
-
-/**
- * TextFileViewer's source views for a loaded file, without mounting the
- * file-fetching component: the lightweight rows (null when the file does not
- * take them) and the highlighted element.
- */
-function render(data, displayMode, hasGitDiff = false, isDeletedDiff = false, wrapLines = false, filePath = "/tmp/file.txt", targetLines = undefined) {
-  const sourceLines = data.content.split("\n");
-  const { language, useLightweightSource } = fileSourceView({ data, filePath, displayMode, hasGitDiff, isDeletedDiff, lineCount: sourceLines.length });
-  return {
-    lightweightSourceLines: useLightweightSource ? lightweightSourceRows(sourceLines, targetLines, wrapLines) : null,
-    highlightedSource: highlightedSourceView({ content: data.content, language, prismReady: true, isDark: false, wrapLines, targetLines }),
-  };
-}
 
 /** The element tree a component returns, its hooks run inside a real render. */
 function elementOf(Component, props) {
@@ -42,7 +20,7 @@ function elementOf(Component, props) {
     tree = Component(props);
     return null;
   }
-  renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(Capture)));
+  renderToStaticMarkup(React.createElement(I18nProvider, { initialLocale: "en" }, React.createElement(Capture)));
   return tree;
 }
 
@@ -91,7 +69,7 @@ test("lightweight source rows are skipped for highlighted, diff, and preview vie
       return lightweightSourceLines;
     };
   `, { compilerOptions: { jsx: ts.JsxEmit.React } });
-  const render = new Function("React", "useMemo", outputText)(React, (calculate) => calculate());
+  const rows = new Function("React", "useMemo", outputText)(React, (calculate) => calculate());
   const large = { content: "line\n".repeat(1_000), language: "text" };
 
   assert.equal(rows({ ...large, content: "line\n".repeat(999) }, "source"), null);
@@ -108,16 +86,14 @@ test("lightweight source rows are skipped for highlighted, diff, and preview vie
   }
   assert.equal(rows(large, "source", false, false, true)[0].props.children[1].props.style.whiteSpace, "pre-wrap");
 
-  // A link's lines are marked, and only those.
-  const marked = rows({ ...large, content: "line\n".repeat(1_200) }, "source", false, false, false, "/tmp/file.txt", { start: 10, end: 12 })
-    .filter((row) => row.props.className.includes("is-link-target"))
-    .map((row) => row.props["data-line-number"]);
-  assert.deepEqual(marked, [10, 11, 12]);
+  // A link highlights only its range after paginated source rows mount.
+  assert.match(source, /const end = Math\.min\(requestedEnd, sourceLines\.length\)/);
+  assert.match(source, /if \(number >= line && number <= end\) \{\s*row\.animate\(/);
 });
 
 test("markdown preview links carry PDF page fragments", () => {
   assert.match(source, /parsePdfPageFragment/);
-  assert.match(source, /onOpenFile\(linkedFile, parsePdfPageFragment\(href\) \?\? undefined, parseFileLine\(href\)\)/);
+  assert.match(source, /onOpenFile\(linkedFile, parsePdfPageFragment\(href\) \?\? undefined, parseFileLineLocation\(href\)\)/);
 });
 
 test("the split diff sets each old line beside the line that replaced it", () => {
@@ -164,7 +140,7 @@ test("the diff takes two columns only where the viewer's own box has room for th
 test("a link's chunks stop loading by themselves once one fails", () => {
   // Each failed chunk ends `loadingMore`, which re-runs the effect at the same
   // offset: without the error guard it asked hundreds of times a second.
-  const effect = source.match(/\/\/ Load more by itself[\s\S]*?\}, \[[^\]]*\]\);/)?.[0];
+  const effect = source.match(/const requestedLocation = lineJumpPendingRef\.current;[\s\S]*?\}, \[[^\]]*\]\);/)?.[0];
   assert.ok(effect, "the auto-load effect is found");
   assert.match(effect, /if \([^)]*\berror\b[^)]*\) return;/);
   assert.match(effect, /\}, \[[^\]]*\berror\b[^\]]*\]\);$/);

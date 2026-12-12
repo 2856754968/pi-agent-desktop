@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { createJiti } from "jiti";
+import { createHookLoader, renderHook } from "./__fixtures__/hook-loader.mjs";
 
 // An extension's sendMessage({ display: true }) while no run goes: the page
 // reads the branch's newest entries and appends them after its window, keeping
 // the pages the reader loaded above, instead of putting back the newest window.
-const shimPath = fileURLToPath(new URL("./__fixtures__/react-hook-shim.mjs", import.meta.url));
-const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { react: shimPath } });
-const { renderHook } = await import(pathToFileURL(shimPath).href);
+const jiti = createHookLoader(import.meta.url);
 const { useAgentSession } = await jiti.import("./useAgentSession.ts");
 const { deleteSessionViewSnapshot, getSessionViewSnapshot } = await jiti.import("@/lib/session-view-cache");
 

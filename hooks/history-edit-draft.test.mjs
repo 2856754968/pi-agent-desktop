@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { createJiti } from "jiti";
+import { createHookLoader, renderHook } from "./__fixtures__/hook-loader.mjs";
 
 // "Edit from here" keeps its target in page memory only, so the composer's text
 // must not be stored meanwhile (#1718): after a reload, sending it would join
 // the branch instead of forking from the edited message.
-const shimPath = fileURLToPath(new URL("./__fixtures__/react-hook-shim.mjs", import.meta.url));
-const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { react: shimPath } });
-const { renderHook } = await import(pathToFileURL(shimPath).href);
+const jiti = createHookLoader(import.meta.url);
 const { useAgentSession } = await jiti.import("./useAgentSession.ts");
 const { flushStoredDrafts, setDraft } = await jiti.import("@/lib/draft-store");
 

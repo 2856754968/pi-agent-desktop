@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { createJiti } from "jiti";
+import { createHookLoader, renderHook } from "./__fixtures__/hook-loader.mjs";
 
 // #1678: an extension's session_start may wait on a dialog, which only the event stream shows,
 // and get_commands waits for session_start. A fresh composer holds the stream while get_commands
 // is out and lets go of it after, so a background tab that only typed "/" holds no connection.
-const shimPath = fileURLToPath(new URL("./__fixtures__/react-hook-shim.mjs", import.meta.url));
-const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { react: shimPath } });
-const { renderHook } = await import(pathToFileURL(shimPath).href);
+const jiti = createHookLoader(import.meta.url);
 const { useAgentSession } = await jiti.import("./useAgentSession.ts");
 
 globalThis.document ??= Object.assign(new EventTarget(), { visibilityState: "visible" });

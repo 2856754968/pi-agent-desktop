@@ -8,7 +8,7 @@ const jiti = createJiti(import.meta.url);
 const { composeMessageWithAttachedFiles, splitAttachedFiles } = await jiti.import("../lib/chat-attachments.ts");
 const source = await readFile(new URL("./useAgentSession.ts", import.meta.url), "utf8");
 const start = source.indexOf("  const handleSend = useCallback(");
-const end = source.indexOf("    const promptRunId =", start);
+const end = source.indexOf("    const delivery = beginComposerDelivery(", start);
 assert.ok(start >= 0 && end > start);
 // Execute the actual send-admission prefix, stopping before network/model work.
 // This includes the shell branch, not a copy of the classifier under test.

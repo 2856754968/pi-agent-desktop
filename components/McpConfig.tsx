@@ -170,7 +170,7 @@ import {
   type McpSignInRun,
 } from "./mcp-sign-in-helpers";
 import { projectTrustReloadKey, scopeLabel } from "./settings-ui-helpers";
-import type { MessageKey, Translate } from "@/lib/i18n/types";
+import type { Translate } from "@/lib/i18n/types";
 
 /** What the panel has loaded; a project the route refused leaves the global listing and `projectError`. */
 export type McpConfigLoad =
@@ -1570,7 +1570,7 @@ function McpServerDetail({
         <ConfigDetailGridRow label={t("i18n.status")} tone="plain">
           <span className="mcp-config-lines">
             <span className={`mcp-config-state is-${tone}`}>{t(mcpRowStateLabelKey(state, server.status))}</span>
-            <McpStateDetail server={server} state={state} />
+            {!(state === "mcp-off" && blockNoticeId) && <McpStateDetail server={server} state={state} />}
             {server.webPasswordField && (
               <span className="mcp-config-line is-warning">
                 {t("mcp.server.webPassword")} <McpFieldChips fields={[server.webPasswordField]} />
@@ -1656,7 +1656,7 @@ function McpServerDetail({
                 <AppSelect
                   className="mcp-add-input mcp-exposure-select"
                   aria-label={t("mcp.exposure.label", { name })}
-                  aria-describedby={[exposureId, block ? noteId : null].filter(Boolean).join(" ")}
+                  aria-describedby={[exposureId, block ? whyId : null].filter(Boolean).join(" ")}
                   value={server.exposure}
                   disabled={controlsBusy || block !== undefined}
                   onValueChange={(value) => {
@@ -1924,7 +1924,7 @@ function McpConnectionRows({
               {t("mcp.test.requestFailed")} {testFailureText(test.error, t)}
             </span>
           )}
-          {testBlock && <span id={testBlockId} className="mcp-config-line is-dim">{t(MCP_TEST_BLOCK_KEYS[testBlock])}</span>}
+          {testBlock && !testBlockSaid && <span id={testBlockId} className="mcp-config-line is-dim">{t(MCP_TEST_BLOCK_KEYS[testBlock])}</span>}
           {/* Its own line, so no locale has to join two sentences with a space. */}
           {!testBlock && server.commandFields.length > 0 && <span className="mcp-config-line is-dim">{t(MCP_TEST_SERIAL_KEY)}</span>}
         </span>

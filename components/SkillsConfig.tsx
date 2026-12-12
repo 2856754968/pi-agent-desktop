@@ -112,8 +112,13 @@ function shortVersion(version: string | undefined, unknown: string): string {
 }
 
 /** A skill document's body without its frontmatter (M7, upstream #1158). */
-export function skillInstructionsBody(content: string): string {
-  return parseFrontmatter(content).rest.trim();
+export function skillInstructionsBody(content: string, name?: string): string {
+  const body = parseFrontmatter(content).rest.trim();
+  const heading = /^#{1,6}[ \t]+([^\r\n]+)(?:\r?\n|$)/.exec(body);
+  if (name && heading && heading[1].replace(/[ \t]+#+[ \t]*$/, "").trim().toLowerCase() === name.toLowerCase()) {
+    return body.slice(heading[0].length).trimStart();
+  }
+  return body;
 }
 
 /**
@@ -201,7 +206,7 @@ function SkillDetail({
         const response = await fetch(`/api/skills/content?${params}`, { signal: controller.signal });
         const data = await readJsonOrThrow<Partial<SkillContentResponse>>(response);
         if (typeof data.content !== "string") throw new Error(`HTTP ${response.status}`);
-        setInstructions(skillInstructionsBody(data.content));
+        setInstructions(skillInstructionsBody(data.content, documentPath === rootDocument ? skill.name : undefined));
       } catch (error) {
         if (controller.signal.aborted) return;
         setInstructionsError(errorMessage(error));

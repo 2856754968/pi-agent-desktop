@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { createJiti } from "jiti";
+import { createHookLoader, renderHook } from "./__fixtures__/hook-loader.mjs";
 
 // A `!` command typed in the composer (`executeBash()`): its `user_bash`
 // handlers may ask through a dialog, which reaches the page only through the
@@ -9,9 +8,7 @@ import { createJiti } from "jiti";
 // Beside a run, a result pi holds until the run ends shows in its own card,
 // which goes with a session read started after the run's end; a second command
 // waits, with pi's TUI notice.
-const shimPath = fileURLToPath(new URL("./__fixtures__/react-hook-shim.mjs", import.meta.url));
-const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { react: shimPath } });
-const { renderHook } = await import(pathToFileURL(shimPath).href);
+const jiti = createHookLoader(import.meta.url);
 const { useAgentSession } = await jiti.import("./useAgentSession.ts");
 const { clearDraft, getDraft } = await jiti.import("@/lib/draft-store");
 const { deleteSessionViewSnapshot } = await jiti.import("@/lib/session-view-cache");
