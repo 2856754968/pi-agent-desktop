@@ -60,6 +60,8 @@ Coverage:
   refresh, sync between tabs and reset independently without changing width or
   font size. Headings and Markdown emphasis retain their weights.
 - Unknown sessions and paths outside the fixture project are rejected.
+- Text typed at full speed reaches the composer with no character lost
+  (`composer-focus.mjs`).
 - A local extension checks dialog keyboard navigation, Esc cancellation,
   collapse/expand draft preservation, countdown display, and server-side expiry.
 - The MCP manager renders configured servers in a master-detail layout and

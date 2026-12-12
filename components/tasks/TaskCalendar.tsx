@@ -1,5 +1,6 @@
 "use client";
 
+import { sliceText } from "@/lib/text-cut";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -549,7 +550,7 @@ function CalendarPreview({
         {task && (
           <section className="task-cal-section">
             <h4>{t("tasks.calendar.taskPrompt")}</h4>
-            <p className="task-cal-reply">{task.prompt.length > 400 ? `${task.prompt.slice(0, 400)}…` : task.prompt}</p>
+            <p className="task-cal-reply">{task.prompt.length > 400 ? `${sliceText(task.prompt, 0, 400)}…` : task.prompt}</p>
           </section>
         )}
         {failure && (

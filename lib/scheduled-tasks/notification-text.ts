@@ -1,3 +1,4 @@
+import { sliceText } from "../text-cut";
 import { describeRunError } from "./run-error";
 import type { ScheduledTaskEvent } from "./types";
 
@@ -19,7 +20,7 @@ const MAX_ERROR_LENGTH = 140;
 export function shortError(error: string | undefined): string {
   const line = (error ?? "").split("\n").find((text) => text.trim()) ?? "";
   const text = line.trim();
-  return text.length > MAX_ERROR_LENGTH ? `${text.slice(0, MAX_ERROR_LENGTH - 1)}…` : text;
+  return text.length > MAX_ERROR_LENGTH ? `${sliceText(text, 0, MAX_ERROR_LENGTH - 1)}…` : text;
 }
 
 /**

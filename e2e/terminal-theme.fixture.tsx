@@ -14,9 +14,9 @@ function Fixture() {
       <button onClick={() => setOpen(true)}>Open terminal</button>
     </nav>
     <div data-terminal-slot style={{ minHeight: 0 }}>
-      {open && <LazyTerminalPanel tab={{ id: "a".repeat(32), cwd: "C:\\Projects\\示例",
+      {open && <LazyTerminalPanel tab={{ n: 1, id: "a".repeat(32), cwd: "C:\\Projects\\示例",
         restored: new URLSearchParams(location.search).has("restored") }} active
-        onRestart={() => {}} onClosed={() => {}} onCloseError={() => {}} />}
+        onNew={() => {}} onRestart={() => {}} onClosed={() => {}} onCloseError={() => {}} />}
     </div>
   </main>;
 }

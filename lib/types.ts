@@ -106,6 +106,8 @@ export interface AssistantMessage {
 }
 
 export interface ToolResultMessage {
+  /** Live output from tool_execution_update, before the final result. */
+  partial?: boolean;
   role: "toolResult";
   toolCallId: string;
   toolName?: string;

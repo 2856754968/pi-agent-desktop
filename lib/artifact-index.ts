@@ -17,6 +17,7 @@
 // is also kept in pi-web/artifact-index.json and reloaded after a restart; only
 // files whose fingerprint moved since then are read again.
 
+import { sliceText } from "./text-cut.ts";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
@@ -485,7 +486,7 @@ const SESSION_TITLE_MAX = 120;
 
 function sessionTitle(session: SessionInfo): string {
   const title = (session.name || session.firstMessage || session.id).replace(/\s+/g, " ").trim();
-  return title.length > SESSION_TITLE_MAX ? `${title.slice(0, SESSION_TITLE_MAX - 1)}…` : title;
+  return title.length > SESSION_TITLE_MAX ? `${sliceText(title, 0, SESSION_TITLE_MAX - 1)}…` : title;
 }
 
 function outputSource(session: SessionInfo): OutputSource {

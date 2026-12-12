@@ -202,3 +202,11 @@ test("the sidebar wires the worktree pages into both the DOM and the native menu
   // The hidden header panel and its branch list are gone for good.
   assert.doesNotMatch(sidebar, /showLegacyHeaderProjectRows|WorktreeBranchList|wtDropdownOpen|sidebar-folder-row/);
 });
+
+test("a project can archive eligible sessions without archiving the project", () => {
+  const menu = render({ archiveSessionsCount: 2, onArchiveSessions: noop });
+  assert.match(menu, /sidebar.archiveAllSessions\(2\)/);
+  assert.match(menu, /sidebar.archiveProject/);
+  assert.doesNotMatch(render({ archiveSessionsCount: 0, onArchiveSessions: noop }), /sidebar.archiveAllSessions/);
+  assert.doesNotMatch(render({ archived: true, archiveSessionsCount: 2, onArchiveSessions: noop }), /sidebar.archiveAllSessions/);
+});

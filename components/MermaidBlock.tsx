@@ -1,5 +1,6 @@
 "use client";
 
+import { sliceText } from "@/lib/text-cut";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { SyntaxHighlighter } from "@/lib/syntax-highlighting";
 import { calmCodeTheme } from "@/lib/code-theme";
@@ -74,7 +75,7 @@ const MERMAID_ERROR_MAX_LENGTH = 1000;
 export function mermaidErrorText(error: unknown): string {
   const raw = error && typeof error === "object" && "message" in error ? String((error as { message: unknown }).message) : String(error ?? "");
   const text = raw.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  return text.length > MERMAID_ERROR_MAX_LENGTH ? `${text.slice(0, MERMAID_ERROR_MAX_LENGTH)}…` : text;
+  return text.length > MERMAID_ERROR_MAX_LENGTH ? `${sliceText(text, 0, MERMAID_ERROR_MAX_LENGTH)}…` : text;
 }
 
 /** Renders a diagram to an SVG string (strict security level); rejects with Mermaid's own parse error on invalid input. */

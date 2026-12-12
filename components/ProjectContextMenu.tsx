@@ -252,6 +252,8 @@ interface ProjectContextMenuProps {
   pinned?: boolean;
   onTogglePin?: () => void;
   /** S6: deletes every session of the project that is not running; null hides it (none to delete). */
+  archiveSessionsCount?: number;
+  onArchiveSessions?: () => void;
   deleteSessionsCount?: number;
   onDeleteSessions?: () => void;
   onSwitchBranch: (branch: string) => void;
@@ -271,7 +273,7 @@ export function ProjectContextMenuPanel({
   fetching, worktreeBusy, worktreeError, confirmRemove, newBranch,
   canReveal, revealLabel, projectRevealError, t,
   onShowBranches, onShowWorktrees, onShowNewWorktree, onBackToActions, onOpenTerminal, onReveal, archived = false, onArchive, onRestore, onRename,
-  pinned = false, onTogglePin, deleteSessionsCount = 0, onDeleteSessions,
+  pinned = false, onTogglePin, archiveSessionsCount = 0, onArchiveSessions, deleteSessionsCount = 0, onDeleteSessions,
   onSwitchBranch, onFetch, onSelectWorktree, onRequestRemove, onConfirmRemove, onCancelRemove,
   onNewBranchChange, onCreateWorktree,
   onClose = () => {},
@@ -350,6 +352,11 @@ export function ProjectContextMenuPanel({
         <button type="button" role="menuitem" onClick={onArchive}>
           {t("sidebar.archiveProject")}
         </button>
+        {onArchiveSessions && archiveSessionsCount > 0 && (
+          <button type="button" role="menuitem" onClick={onArchiveSessions}>
+            {t("sidebar.archiveAllSessions", { count: archiveSessionsCount })}
+          </button>
+        )}
         {onDeleteSessions && deleteSessionsCount > 0 && (
           <button type="button" role="menuitem" className="is-danger" onClick={onDeleteSessions}>
             {t("sidebar.deleteProjectSessions", { count: deleteSessionsCount })}

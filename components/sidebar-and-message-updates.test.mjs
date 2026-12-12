@@ -37,7 +37,7 @@ test("rename and delete failures surface an error instead of being swallowed", (
 test("interrupted tool calls render a cancelled marker instead of success styling", () => {
   // No paired result once the run is over ⇒ aborted; while the run goes on
   // (streaming, or parallel tools outliving their assistant message) ⇒ pending.
-  assert.match(messageSource, /const pending = !result && \(isStreaming \|\| toolsPending\);/);
+  assert.match(messageSource, /const pending = result \? result\.partial === true && !result\.isError : Boolean\(isStreaming \|\| toolsPending\);/);
   assert.match(messageSource, /aborted=\{!result && !pending\}/);
   assert.match(messageSource, /t\("chat\.toolCancelled"\)/);
   assert.match(messageSource, /t\("chat\.toolRunning"\)/);

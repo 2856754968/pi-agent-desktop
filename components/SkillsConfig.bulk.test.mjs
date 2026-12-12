@@ -8,7 +8,7 @@ const jiti = createJiti(import.meta.url, {
   jsx: { runtime: "automatic" },
   tsconfigPaths: true,
 });
-const { applySkillToggleResults, skillsToSwitch } = await jiti.import("./SkillsConfig.tsx");
+const { applySkillToggleResults, skillToggleError, skillsToSwitch } = await jiti.import("./SkillsConfig.tsx");
 
 const skills = [
   { name: "a", filePath: "/skills/a/SKILL.md", disableModelInvocation: false },
@@ -26,7 +26,7 @@ test("a group switch only targets the skills that would change", () => {
 test("a bulk result switches the skills that succeeded and keeps the failures as they were", () => {
   const next = applySkillToggleResults(skills, [
     { filePath: "/skills/b/SKILL.md" },
-    { filePath: "/skills/c/SKILL.md", error: "Access denied" },
+    { filePath: "/skills/c/SKILL.md", error: "Skill file is read-only", code: "read_only" },
   ], false);
 
   assert.deepEqual(next.map((skill) => [skill.name, skill.disableModelInvocation]), [
@@ -37,9 +37,16 @@ test("a bulk result switches the skills that succeeded and keeps the failures as
   assert.equal(next[0], skills[0], "untouched skills keep their identity");
 });
 
+test("a read-only refusal shows in the page's language, any other as the route words it", () => {
+  const t = (key) => `t:${key}`;
+  assert.equal(skillToggleError({ error: "Skill file is read-only", code: "read_only" }, t), "t:skills.readOnly");
+  assert.equal(skillToggleError({ error: "Skill not found" }, t), "Skill not found");
+  assert.equal(skillToggleError({}, t), undefined);
+});
+
 test("a group switch sends one batch request for its group and waits for other switches", () => {
   assert.match(source, /const targets = skillsToSwitch\(groupSkills, enabled\);/);
-  assert.match(source, /body: JSON\.stringify\(\{ filePaths, disableModelInvocation \}\)/);
+  assert.match(source, /body: JSON\.stringify\(\{ cwd, filePaths, disableModelInvocation \}\)/);
   assert.match(source, /const bulkBusy = loading \|\| toggling\.size > 0 \|\| updatingSkill !== null;/);
   assert.match(source, /disabled=\{bulkBusy\}\s+loading=\{bulkGroup === grpLabel\}/);
   // Every targeted switch shows the loading state while the batch runs.

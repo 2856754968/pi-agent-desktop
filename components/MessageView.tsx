@@ -17,6 +17,7 @@ import { getAssistantErrorMessage, getThinkingPreview, hasAssistantAnswer, isAss
 import { isThinkingLevelRefusal, refusalAllowedValues } from "@/lib/thinking-level-error";
 import { diffGapLabel, parseNumberedEditDiff, parseUnifiedPatch, type SplitDiffCell, type SplitDiffFile } from "@/lib/patch";
 import { stripAnsi } from "@/lib/ansi";
+import { sliceText } from "@/lib/text-cut";
 import { shortenPath } from "@/lib/display-path";
 import { applyPatchPreviewToFiles, applyPatchResultHasFailures, extractApplyPatchPaths, getApplyPatchInputText, parseApplyPatchInput } from "@/lib/apply-patch";
 import { isApplyPatchToolName, isEditToolName, isWriteToolName } from "@/lib/tool-names";
@@ -909,7 +910,7 @@ function AssistantMessageView({
 
       <div className="message-assistant-content" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {blockItems.map(({ block, originalIndex }) => (
-          <BlockView key={`${entryId ?? "stream"}-${originalIndex}`} block={block} searchTarget={block === searchBlock} toolResults={toolResults} isStreaming={isStreaming} toolsPending={toolsPending} streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} cwd={cwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} sessionId={sessionId} entryId={entryId} blockIndex={originalIndex} />
+          <BlockView key={`${entryId ?? "stream"}-${originalIndex}`} block={block} searchTarget={block === searchBlock} toolResults={toolResults} isStreaming={isStreaming} toolsPending={!aborted && (toolsPending ?? true)} streamingDuration={streamingDurations.get(originalIndex) ?? (block.type === "thinking" ? thinkingDurationFromFile : undefined)} toolCallDurations={toolCallDurations} cwd={cwd} onOpenFile={onOpenFile} onOpenSession={onOpenSession} sessionId={sessionId} entryId={entryId} blockIndex={originalIndex} />
         ))}
       </div>
 
@@ -975,7 +976,7 @@ function AssistantMessageView({
           {unansweredTruncation && onCompact && (
             <button
               type="button"
-              onClick={onCompact}
+              onClick={() => onCompact()}
               disabled={isCompacting}
               style={{
                 display: "block",
@@ -1061,7 +1062,7 @@ function BlockView({ block, searchTarget, toolResults, isStreaming, toolsPending
     // (parallel tools outlive the assistant message). Once the run is over, a
     // missing result means it was interrupted — render that honestly instead
     // of the success styling.
-    const pending = !result && (isStreaming || toolsPending);
+    const pending = result ? result.partial === true && !result.isError : Boolean(isStreaming || toolsPending);
     return <ToolCallBlock block={tc} result={result} duration={duration} onOpenSession={onOpenSession} pending={pending} aborted={!result && !pending} />;
   }
   return null;
@@ -1303,19 +1304,23 @@ function ToolCallBlock({ block, result, duration, pending, aborted, defaultExpan
     ...(result ? { result: { content: result.content, details: result.details } } : {}),
   }), [block.toolCallId, block.toolName, block.input, webCardStatus, result]);
   const showWebCard = webCard !== null && !webCardFailed && !isStreamingInput;
+  // Neutral until the call has its final result, as pi's TUI draws a call in
+  // `toolPendingBg` until then: a running card read the same as a finished one (#2062).
+  const divider = isError ? "1px solid rgba(248,113,113,0.25)" : pending ? "1px solid var(--border)" : "1px solid rgba(34,197,94,0.2)";
 
   return (
     <div
+      data-tool-state={isError ? "error" : pending ? "pending" : "done"}
       style={{
         borderRadius: "var(--radius-md)",
         overflow: "hidden",
         fontSize: "var(--fs-caption)",
-        border: isError
+        border: pending ? "1px solid var(--border)" : isError
           ? "1px solid rgba(248,113,113,0.45)"
           : aborted
             ? "1px solid rgba(148,163,184,0.4)"
             : "1px solid rgba(34,197,94,0.25)",
-        background: isError
+        background: pending ? "var(--tool-bg)" : isError
           ? "rgba(248,113,113,0.05)"
           : aborted
             ? "rgba(148,163,184,0.06)"
@@ -1394,7 +1399,7 @@ function ToolCallBlock({ block, result, duration, pending, aborted, defaultExpan
 
       {/* ── A web plugin's card: shown expanded, and always while it waits on an answer ── */}
       {showWebCard && (expanded || webCard.requestId !== null) && (
-        <div style={{ borderTop: isError ? "1px solid rgba(248,113,113,0.25)" : "1px solid rgba(34,197,94,0.2)", background: "var(--bg)" }}>
+        <div style={{ borderTop: divider, background: "var(--bg)" }}>
           <PluginToolCard
             sessionId={webCard.sessionId}
             cwd={webCard.cwd}
@@ -1415,7 +1420,7 @@ function ToolCallBlock({ block, result, duration, pending, aborted, defaultExpan
             style={{
               padding: "6px 10px 8px",
               background: "var(--bg-subtle)",
-              borderTop: isError ? "1px solid rgba(248,113,113,0.25)" : "1px solid rgba(34,197,94,0.2)",
+              borderTop: divider,
             }}
           >
             <ToolFieldRows fields={toolFields} />
@@ -1430,7 +1435,7 @@ function ToolCallBlock({ block, result, duration, pending, aborted, defaultExpan
               lineHeight: 1.5,
               overflow: "auto",
               background: "var(--bg-subtle)",
-              borderTop: isError ? "1px solid rgba(248,113,113,0.25)" : "1px solid rgba(34,197,94,0.2)",
+              borderTop: divider,
               whiteSpace: "pre-wrap",
               wordBreak: "break-all",
             }}
@@ -1442,7 +1447,7 @@ function ToolCallBlock({ block, result, duration, pending, aborted, defaultExpan
 
       {/* ── Expanded: the calls a codemode script made ── */}
       {expanded && codemode && (
-        <CodemodeCallList calls={codemode.calls} omitted={codemode.omitted} isError={isError} />
+        <CodemodeCallList calls={codemode.calls} omitted={codemode.omitted} divider={divider} />
       )}
 
       {/* ── Result images — always visible, independent of the collapsed details ── */}
@@ -1476,6 +1481,7 @@ function ToolCallBlock({ block, result, duration, pending, aborted, defaultExpan
             text={resultText ?? ""}
             isEmpty={resultIsEmpty}
             isError={isError}
+            pending={pending}
           />
         )
       )}
@@ -1853,7 +1859,7 @@ function getApplyPatchFiles(block: ToolCallContent, result?: ToolResultMessage):
 function summarizeApplyPatchInput(block: ToolCallContent): string | null {
   const paths = extractApplyPatchPaths(getApplyPatchInputText(block.input, block.rawInput));
   if (paths.length === 0) return null;
-  return paths.join(", ").slice(0, 120);
+  return sliceText(paths.join(", "), 0, 120);
 }
 
 function getResultDiff(result: ToolResultMessage): ResultDiff | null {
@@ -1927,16 +1933,18 @@ function ResultImages({ images, isError }: { images: ImageContent[]; isError: bo
   );
 }
 
-function PairedResult({ text, isEmpty, isError }: {
+function PairedResult({ text, isEmpty, isError, pending = false }: {
   text: string;
   isEmpty: boolean;
   isError: boolean;
+  /** A shell's live output, before the call's final result. */
+  pending?: boolean;
 }) {
   const { t } = useI18n();
   return (
     <div
       style={{
-        borderTop: `1px solid ${isError ? "rgba(248,113,113,0.3)" : "rgba(34,197,94,0.15)"}`,
+        borderTop: `1px solid ${isError ? "rgba(248,113,113,0.3)" : pending ? "var(--border)" : "rgba(34,197,94,0.15)"}`,
         background: isError ? "rgba(248,113,113,0.04)" : "var(--bg-subtle)",
       }}
     >
@@ -2100,6 +2108,11 @@ function CompactionFileList({ title, files }: { title: string; files: string[] }
   );
 }
 
+/** A collapsed custom message's one-line preview: its first 300 units, never half an emoji. */
+export function customMessagePreview(text: string): string {
+  return sliceText(text, 0, 300).replace(/\s+/g, " ").trim();
+}
+
 function CustomMessageView({ message, cwd, onOpenFile }: { message: CustomMessage; cwd?: string; onOpenFile?: (filePath: string, page?: number) => void }) {
   const { t, locale } = useI18n();
   const isHiddenDisplay = message.display === false;
@@ -2187,7 +2200,7 @@ function CustomMessageView({ message, cwd, onOpenFile }: { message: CustomMessag
               textAlign: "left",
             }}
           >
-             {text ? previewText(text) : t("i18n.showExtensionMessage")}
+             {text ? customMessagePreview(text) : t("i18n.showExtensionMessage")}
           </button>
         )}
 
@@ -2362,11 +2375,6 @@ function formatCustomType(type: string): string {
   return type || "extension";
 }
 
-function previewText(text: string): string {
-  const normalized = text.replace(/\s+/g, " ").trim();
-  if (!normalized) return "Show extension message";
-  return normalized.length > 140 ? `${normalized.slice(0, 140)}...` : normalized;
-}
 
 
 /** pi's built-in tools whose cards show their path with the home folder as `~`. */

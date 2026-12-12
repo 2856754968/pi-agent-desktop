@@ -2,6 +2,8 @@
 // behavior: @ triggers at line start or after whitespace, entries are ranked
 // with the TUI's scoreEntry ladder, and completions insert "@relative/path ".
 
+import { splitAtPath } from "./at-path";
+
 export interface AtQueryMatch {
   /** Index of the "@" character in the text */
   start: number;
@@ -21,9 +23,21 @@ export interface HashQueryMatch {
 }
 
 export interface FileIndexEntry {
-  /** Path relative to the session cwd, "/"-separated, no trailing slash */
+  /**
+   * The text inserted after the `@`. An index entry's is relative to the
+   * session cwd, "/"-separated, no trailing slash; a listed directory's is
+   * under the prefix as typed (`../`, `~/`, `/abs`, `C:\Users\`), separators
+   * included as typed.
+   */
   path: string;
   isDir: boolean;
+}
+
+/** What `/api/file-index/browse` answers: one directory's entries under the typed prefix. */
+export interface PathListingResponse {
+  entries?: FileIndexEntry[];
+  /** True when more entries matched than the server lists. */
+  truncated?: boolean;
 }
 
 export interface SessionMentionEntry {
@@ -82,6 +96,24 @@ export function extractHashQuery(textBeforeCursor: string): HashQueryMatch | nul
   return null;
 }
 
+/**
+ * The entries of an earlier listing that a query naming the same directory
+ * still matches, for while that query's own listing is in flight: the
+ * segment begun narrows them the way the server matches, so typing on inside
+ * a directory never blanks the menu. Another directory, or no earlier
+ * listing, gives nothing to show. A listing the server capped can lack a row
+ * the longer segment still matches; its own answer brings it.
+ */
+export function narrowPathListing(
+  query: string,
+  last: { query: string; data: PathListingResponse } | null,
+): FileIndexEntry[] {
+  const begun = splitAtPath(query);
+  const listed = last && splitAtPath(last.query);
+  if (!begun || !listed || !last || listed.displayBase !== begun.displayBase) return [];
+  return filterPathEntries(last.data.entries ?? [], begun.displayBase, begun.namePrefix);
+}
+
 function pathDepth(p: string): number {
   let depth = 0;
   for (let i = 0; i < p.length; i++) {
@@ -131,7 +163,10 @@ function isSubsequence(needle: string, haystack: string): boolean {
  * Queries containing "/" are ranked against the full relative path instead of
  * the basename — this is what makes drill-down work: after inserting "@src/",
  * the query "src/" prefix-matches every entry inside src/ (and excludes the
- * src directory itself, since "src" does not start with "src/").
+ * src directory itself, since "src" does not start with "src/"). The
+ * subsequence fallback stays, so `lib/fuzzy` still finds lib/file-fuzzy.ts.
+ * A `./` or `../` token never reaches this: it names a directory to list
+ * (`isOutsideCwdPathQuery()`), whose names are matched by `filterPathEntries()`.
  */
 function scoreEntry(entry: FileIndexEntry, lowerQuery: string): number {
   const lowerPath = entry.path.toLowerCase();
@@ -196,6 +231,31 @@ export function filterSessionEntries(
   });
   scored.sort((a, b) => b.score - a.score || b.entry.modified.localeCompare(a.entry.modified));
   return scored.slice(0, limit).map(({ entry }) => entry);
+}
+
+/**
+ * One directory's listing filtered and ordered for the @ menu: folders first,
+ * then the better name match, then alphabetically. A listed entry's path
+ * starts with the prefix as typed, so the segment begun is matched against
+ * the name alone — exact, prefix, substring, or the letters in order, the
+ * same ladder the index uses for a name query.
+ */
+export function filterPathEntries(
+  entries: readonly FileIndexEntry[],
+  displayBase: string,
+  segment: string,
+): FileIndexEntry[] {
+  const lowerQuery = segment.toLowerCase();
+  const scored: Array<{ entry: FileIndexEntry; score: number }> = [];
+  for (const entry of entries) {
+    const score = scoreEntry({ path: entry.path.slice(displayBase.length), isDir: false }, lowerQuery);
+    if (score > 0) scored.push({ entry, score });
+  }
+  scored.sort((a, b) =>
+    Number(b.entry.isDir) - Number(a.entry.isDir)
+    || b.score - a.score
+    || a.entry.path.localeCompare(b.entry.path));
+  return scored.map((s) => s.entry);
 }
 
 export interface AtInsertion {

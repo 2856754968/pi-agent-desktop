@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { readdirSync, statSync, type Stats } from "fs";
 import { userHome } from "@/lib/user-home";
 import { isAbsolute, resolve } from "path";
+import { isHomeRelative } from "@/lib/directory-browser";
 import { allowFileRoot } from "@/lib/file-access";
 import { directoryPermissionMessage, isPermissionError } from "@/lib/directory-browser";
 import { projectIdentityKey } from "@/lib/project-identity";
@@ -12,7 +13,7 @@ import { ensureChatCwd, ensureChatWorkspace, isChatRootPath, isChatWorkspacePath
 
 function normalizeCwd(cwd: string): string {
   if (cwd === "~") return userHome();
-  if (cwd.startsWith("~/")) return resolve(userHome(), cwd.slice(2));
+  if (isHomeRelative(cwd)) return resolve(userHome(), cwd.slice(2));
   return isAbsolute(cwd) ? cwd : resolve(cwd);
 }
 

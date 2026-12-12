@@ -59,6 +59,11 @@ export interface AgentEventConnectionOptions {
    */
   staleAfterMs?: number;
   onUnexpectedError?(error: unknown): void;
+  /**
+   * A stream that was live dropped and is connected again (after its `connected` event): events
+   * sent meanwhile are gone, so the page reads what it missed. Not called after a deliberate close.
+   */
+  onResumed?(sessionId: string): void;
 }
 
 const EVENT_SOURCE_OPEN = 1;
@@ -69,6 +74,8 @@ export class AgentEventConnection {
   private retry: { sessionId: string; timer: ReturnType<typeof setTimeout>; dueAt: number } | null = null;
   private retryGeneration = 0;
   private endedSessionId: string | null = null;
+  /** The session whose live stream dropped; its next `connected` resumes it (`onResumed`). */
+  private lostSessionId: string | null = null;
   // Set when a stream drops unexpectedly; the next open of that session asks the server to replay
   // what came after it instead of starting over. A deliberate close() forgets it.
   private resumeFrom: { sessionId: string; epoch: string; seq: number } | null = null;
@@ -90,6 +97,7 @@ export class AgentEventConnection {
     this.resumeFrom = null;
     this.stopRetrying();
     if (this.current) this.discard(this.current, new AgentEventConnectionError("closed"));
+    this.lostSessionId = null;
   }
 
   /** What the connection holds now, as a plain copy. Reads fields only: it opens, closes and arms nothing. */
@@ -161,6 +169,7 @@ export class AgentEventConnection {
       this.discard(this.current, new AgentEventConnectionError("closed"));
     }
 
+    if (this.lostSessionId !== sessionId) this.lostSessionId = null;
     const resumeFrom = this.resumeFrom?.sessionId === sessionId ? this.resumeFrom : null;
     this.resumeFrom = null;
     let source: AgentEventSourceLike;
@@ -263,6 +272,10 @@ export class AgentEventConnection {
       }
       connection.events += 1;
       this.options.onEvent(event);
+      if (event.type === "connected" && this.lostSessionId === sessionId && this.current === connection) {
+        this.lostSessionId = null;
+        this.options.onResumed?.(sessionId);
+      }
     };
     source.onerror = () => {
       this.fail(connection, new AgentEventConnectionError("closed"), "error");
@@ -291,6 +304,7 @@ export class AgentEventConnection {
   }
 
   private discard(connection: Connection, error: AgentEventConnectionError): void {
+    if (connection.attempt.ready && this.current === connection) this.lostSessionId = connection.sessionId;
     if (connection.watchdog !== null) clearInterval(connection.watchdog);
     connection.watchdog = null;
     connection.attempt.fail(error);

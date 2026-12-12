@@ -1,8 +1,8 @@
 {
   "note": "sha256 (LF-normalized) of the pi-web stylesheets as shipped by upstreamRef. Fork styling goes in app/native-theme.css; refresh with `node scripts/upstream-css-baseline.mjs update <upstream-ref>` after a merge.",
-  "upstreamRef": "0b010e2d",
+  "upstreamRef": "a2d252698",
   "files": {
-    "app/globals.css": "c86184ed7d97a60236e5175675c6b2e9ba478519c32aaa8498b6d54c7cfb274f",
+    "app/globals.css": "f8cfbee22ca8a58a46a3949e79227dd4b41a2b0d89020effff98a4e85f8c087a",
     "app/settings.css": "952f85bd9fcbc0f31b5e96f96013b3f1893268d483de919f2861ccbdbb184324"
   }
 }

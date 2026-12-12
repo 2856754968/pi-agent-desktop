@@ -26,8 +26,13 @@ import {
 import {
   buildEntriesFromFiles, buildAtInsertText, extractAtQuery, extractHashQuery,
   filterFileEntries,
+  AT_RESULT_LIMIT,
+  narrowPathListing,
   type AtQueryMatch, type FileIndexEntry,
+  type PathListingResponse,
 } from "@/lib/file-fuzzy";
+import { isOutsideCwdPathQuery, lastPathSeparator } from "@/lib/at-path";
+import { useDebouncedQuery } from "@/hooks/useDebouncedQuery";
 import { resolveSessionReferences } from "@/lib/session-reference";
 import type { RoutedModelInfo } from "@/lib/types";
 import { getMarkdownListContinuation } from "@/lib/markdown-list-continuation";
@@ -269,6 +274,7 @@ interface Props {
   slashCommands?: SlashCommandInfo[];
   slashCommandsLoading?: boolean;
   extensionUiOpen?: boolean;
+  extensionOwnsEscape?: boolean;
   onGetArgumentCompletions?: (name: string, prefix: string, signal: AbortSignal) => Promise<Array<{ value: string; label: string; description?: string }> | null>;
   onLoadSlashCommands?: () => Promise<SlashCommandInfo[]> | SlashCommandInfo[];
   onBuiltinCommand?: (message: string) => Promise<BuiltinSlashCommandResult>;
@@ -1001,7 +1007,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   savedDefaultThinkingLevel, onSetDefaultThinkingLevel,
   retryInfo, onAbortRetry, routedModel, branchSummaryPending = false, onAbortBranchSummary, automation, onSetAutomation, queuedMessages, onQueuedMessageAction, reconnecting, composerDelivery, inputHistory = [], onRecallQueue,
-  slashCommands, slashCommandsLoading, onLoadSlashCommands, onGetArgumentCompletions, extensionUiOpen = false,
+  slashCommands, slashCommandsLoading, onLoadSlashCommands, onGetArgumentCompletions, extensionUiOpen = false, extensionOwnsEscape = extensionUiOpen,
   onBuiltinCommand,
   onAudioUnlock,
   onPromptWithStreamingBehavior,
@@ -1093,7 +1099,6 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const builtinCommandFocusRef = useRef<HTMLTextAreaElement | null>(null);
   const [fileIndex, setFileIndex] = useState<{ cwd: string; entries: FileIndexEntry[]; truncated: boolean } | null>(null);
   const [fileIndexLoading, setFileIndexLoading] = useState(false);
-  const [atServerResult, setAtServerResult] = useState<{ cwd: string; query: string; matches: FileIndexEntry[] } | null>(null);
   const [skillDormancyState, setSkillDormancyState] = useState<{
     cwd: string;
     values: Record<string, boolean>;
@@ -1111,6 +1116,8 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const controlsMenuRef = useRef<HTMLDivElement>(null);
   const historyMenuRef = useRef<HTMLDivElement>(null);
   const [argumentCompletions, setArgumentCompletions] = useState<Array<{ value: string; label: string; description?: string }>>([]);
+  const argumentCompletionsRef = useRef(argumentCompletions);
+  argumentCompletionsRef.current = argumentCompletions;
   const [argumentCompletionIndex, setArgumentCompletionIndex] = useState(0);
   const [argumentCaretRevision, setArgumentCaretRevision] = useState(0);
   const argumentCompletionRequestRef = useRef(0);
@@ -1761,41 +1768,60 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   }, [chatOnly, cwd]);
 
   const atQueryText = atQuery?.query ?? null;
+  // A token naming a directory as the filesystem has it (`../`, `./`, `~/`,
+  // absolute) lists that directory on demand (app/api/file-index/browse)
+  // instead of filtering the project index.
+  const atPathQuery = atQueryText !== null && isOutsideCwdPathQuery(atQueryText) ? atQueryText : null;
   const atLocalFileMatches: FileIndexEntry[] = React.useMemo(() => (
-    atQueryText !== null && fileIndex && fileIndex.cwd === cwd
+    atQueryText !== null && atPathQuery === null && fileIndex && fileIndex.cwd === cwd
       ? filterFileEntries(fileIndex.entries, atQueryText, 12)
       : []
-  ), [atQueryText, fileIndex, cwd]);
+  ), [atQueryText, atPathQuery, fileIndex, cwd]);
 
   // When the client index is truncated (repo larger than the index cap),
   // local filtering cannot see deep files, so queries are also ranked
   // server-side against the full listing. Local matches render immediately
   // and are replaced when the (debounced) server result for the current
   // query arrives; stale responses are ignored via the query/cwd tag.
-  const needsServerSearch = Boolean(atQueryText && fileIndex?.truncated && fileIndex.cwd === cwd);
-  useEffect(() => {
-    if (!needsServerSearch || !cwd || !atQueryText) return;
-    const fetchCwd = cwd;
-    const query = atQueryText;
-    const timer = setTimeout(() => {
-      fetch(`/api/file-index?cwd=${encodeURIComponent(fetchCwd)}&q=${encodeURIComponent(query)}`)
-        .then((res) => {
-          if (!res.ok) throw new Error(`file search failed: ${res.status}`);
-          return res.json() as Promise<{ matches?: FileIndexEntry[] }>;
-        })
-        .then((data) => setAtServerResult({ cwd: fetchCwd, query, matches: data.matches ?? [] }))
-        .catch(() => {
-          // Keep showing local matches; the next keystroke retries.
-        });
-    }, 150);
-    return () => clearTimeout(timer);
-  }, [needsServerSearch, atQueryText, cwd]);
+  const needsServerSearch = Boolean(atPathQuery === null && atQueryText && fileIndex?.truncated && fileIndex.cwd === cwd);
+  // A failed search leaves the local matches up; the next keystroke retries.
+  const indexSearch = useDebouncedQuery<{ matches?: FileIndexEntry[] }>(
+    needsServerSearch && cwd && atQueryText
+      ? `/api/file-index?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(atQueryText)}`
+      : null,
+  );
+  const serverResultInUse = indexSearch.data !== null;
 
-  const serverResultInUse = needsServerSearch
-    && atServerResult !== null
-    && atServerResult.cwd === cwd
-    && atServerResult.query === atQueryText;
-  const atMatches: FileIndexEntry[] = serverResultInUse ? atServerResult.matches : atLocalFileMatches;
+  // Debounced like the index search: one request per paused prefix, under the
+  // prefix as typed. While the next one is in flight, the previous listing
+  // narrows by the segment begun when it listed the same directory, so typing
+  // on inside a directory never blanks the menu.
+  const pathListing = useDebouncedQuery<PathListingResponse>(
+    atPathQuery !== null && cwd
+      ? `/api/file-index/browse?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(atPathQuery)}`
+      : null,
+  );
+  const pathListingData = pathListing.data;
+  const lastPathListing = useRef<{ cwd: string; query: string; data: PathListingResponse } | null>(null);
+  useEffect(() => {
+    if (pathListingData && atPathQuery !== null && cwd) lastPathListing.current = { cwd, query: atPathQuery, data: pathListingData };
+  }, [pathListingData, atPathQuery, cwd]);
+
+  // The menu shows AT_RESULT_LIMIT rows like the index does; a listing with
+  // more keeps its count for the label.
+  const atMatches: FileIndexEntry[] = React.useMemo(() => {
+    if (atPathQuery !== null) {
+      // Another session's `../` is another folder: only this cwd's listing narrows.
+      const last = lastPathListing.current?.cwd === cwd ? lastPathListing.current : null;
+      const entries = pathListingData?.entries ?? narrowPathListing(atPathQuery, last);
+      return entries.slice(0, AT_RESULT_LIMIT);
+    }
+    return serverResultInUse && indexSearch.data ? indexSearch.data.matches ?? [] : atLocalFileMatches;
+  }, [atPathQuery, pathListingData, serverResultInUse, indexSearch.data, atLocalFileMatches, cwd]);
+  const atMatchCount = atPathQuery !== null && pathListingData ? pathListingData.entries?.length ?? 0 : atMatches.length;
+  // A listing's own answer counts every match, not just the rows the menu
+  // shows; only the server's cap makes that count a lower bound.
+  const atMatchCountCapped = atPathQuery !== null && Boolean(pathListingData?.truncated);
 
   // Open/reset the menu whenever the @token appears or changes (mirrors the
   // slash menu: Escape closes it, the next keystroke re-opens it).
@@ -1812,9 +1838,10 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   // Fetch the file index when the menu opens. The server caches per cwd for
   // ~10s, so re-opening refreshes cheaply; while typing nothing refetches.
-  const atTokenActive = atQuery !== null;
+  // A path query never reads it: the index holds only the cwd's files.
+  const atIndexTokenActive = atQuery !== null && atPathQuery === null;
   useEffect(() => {
-    if (!atTokenActive || !cwd) return;
+    if (!atIndexTokenActive || !cwd) return;
     const meta = fileIndexMetaRef.current;
     if (meta && meta.cwd === cwd && Date.now() - meta.fetchedAt < 10_000) return;
     if (fileIndexFetchingRef.current === cwd) return;
@@ -1838,7 +1865,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         fileIndexFetchingRef.current = null;
         setFileIndexLoading(false);
       });
-  }, [atTokenActive, cwd]);
+  }, [atIndexTokenActive, cwd]);
 
   const applyAtCompletion = useCallback((entry: FileIndexEntry) => {
     if (!atQuery) return;
@@ -2041,7 +2068,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   useEffect(() => {
     const textarea = textareaRef.current;
-    setArgumentCompletions([]);
+    // Runs after every keystroke. Set state only when there is something to
+    // clear: a new [] each time queues a normal-priority render that fast key
+    // events never let finish, and after 50 keystroke commits with it waiting
+    // React throws "Maximum update depth exceeded" from the next onChange,
+    // which loses that keystroke's character.
+    if (argumentCompletionsRef.current.length > 0) setArgumentCompletions([]);
     argumentCompletionSnapshotRef.current = null;
     argumentCompletionAbortRef.current?.abort();
     argumentCompletionAbortRef.current = null;
@@ -2130,7 +2162,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
       const nativeEvent = e.nativeEvent;
       const enterKey = e.key === "Enter" && !e.shiftKey;
-      const sendShortcut = isMobile || enterSendMode === "ctrlEnter"
+      const sendShortcut = enterSendMode === "ctrlEnter"
         ? enterKey && (e.ctrlKey || e.metaKey)
         : enterKey;
       // Popup menus and the IME guard take plain Enter in either send mode on a
@@ -2304,7 +2336,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
       }
 
       // Esc stops the agent when no slash/@/history menu or IME composition is active.
-      if (e.key === "Escape" && !isComposing && isStreaming && onAbort) {
+      if (e.key === "Escape" && !isComposing && !extensionOwnsEscape && isStreaming && onAbort) {
         e.preventDefault();
         onAbort();
         return;
@@ -2319,7 +2351,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
     },
-    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, hashMenuOpen, hashQuery, hashMatches, hashActiveIndex, applyHashCompletion, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, value, draftKey, extensionUiOpen, argumentCompletionVisible, argumentCompletions, argumentCompletionIndex, applyArgumentCompletion, invalidateArgumentCompletion, setHashActiveIndex, setHashMenuOpen]
+    [isMobile, enterSendMode, extensionOwnsEscape, isStreaming, onSteer, onFollowUp, onAbort, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, hashMenuOpen, hashQuery, hashMatches, hashActiveIndex, applyHashCompletion, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, value, draftKey, extensionUiOpen, argumentCompletionVisible, argumentCompletions, argumentCompletionIndex, applyArgumentCompletion, invalidateArgumentCompletion, setHashActiveIndex, setHashMenuOpen]
   );
 
   const handleInput = useCallback(() => {
@@ -3160,11 +3192,17 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             />
           )}
           {!extensionUiOpen && atMenuOpen && atQuery !== null && (() => {
-            const indexLoading = fileIndexLoading && (!fileIndex || fileIndex.cwd !== cwd);
-             const matchCountLabel = atMatches.length === 1 ? t("chat.match") : t("chat.matches", { count: atMatches.length });
+            // Provisional rows stand in while a listing loads; only a prefix
+            // that names a new directory, or nothing at all, waits.
+            const indexLoading = atPathQuery !== null
+              ? pathListing.loading && !pathListing.failed && atMatches.length === 0
+              : fileIndexLoading && (!fileIndex || fileIndex.cwd !== cwd);
+             const matchCountLabel = atMatchCountCapped
+               ? t("chat.manyMatches", { count: atMatchCount })
+               : atMatchCount === 1 ? t("chat.match") : t("chat.matches", { count: atMatchCount });
             // With a truncated index, local results are provisional — the
             // debounced server search over the full listing replaces them.
-            const truncatedHint = fileIndex?.truncated && !serverResultInUse
+            const truncatedHint = atPathQuery === null && fileIndex?.truncated && !serverResultInUse
                ? (atQuery.query ? t("chat.searchingAll") : t("chat.indexTruncated"))
               : "";
             return (
@@ -3216,7 +3254,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                   ) : (
                     atMatches.map((entry, index) => {
                       const active = index === atActiveIndex;
-                      const name = entry.path.split("/").pop() ?? entry.path;
+                      const name = entry.path.slice(lastPathSeparator(entry.path) + 1) || entry.path;
                       const dirPrefix = entry.path.slice(0, entry.path.length - name.length);
                       return (
                         <button

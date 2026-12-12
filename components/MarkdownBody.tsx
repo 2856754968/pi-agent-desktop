@@ -10,7 +10,8 @@ import { useI18n } from "@/hooks/useI18n";
 import { fenceFilePaths, inlineCodeFilePath } from "@/lib/file-context-menu";
 import { type FileLineLocation, parseFileLineLocation, parsePdfPageFragment, resolveLocalFileHref, shouldOpenLocalFileInApp } from "@/lib/file-links";
 import { encodeFilePathForApi } from "@/lib/file-paths";
-import { isExternalMarkdownHref, markdownAppUrlTransform, markdownDocumentRehypePlugins, markdownRehypePlugins, markdownRemarkPlugins, markdownTextLayoutRemarkPlugins, markdownUrlTransform, markdownUserRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
+import { splitMarkdownMetadata } from "@/lib/frontmatter";
+import { chatFrontmatterPlugins, isExternalMarkdownHref, markdownAppUrlTransform, markdownDocumentRehypePlugins, markdownRehypePlugins, markdownRemarkPlugins, markdownTextLayoutRemarkPlugins, markdownUrlTransform, markdownUserRemarkPlugins, normalizeDisplayMath } from "@/lib/markdown";
 import { isAudioPath, isVideoPath } from "@/lib/file-types";
 import { copyText } from "@/lib/clipboard";
 import { ImagePreview } from "./ImagePreview";
@@ -371,6 +372,12 @@ export const MarkdownBody = memo(function MarkdownBody({ children, className, is
     () => normalizeDisplayMath(artifacts && markdown.includes(":::artifact") ? encodeArtifactsForMarkdown(markdown) : markdown),
     [markdown, artifacts],
   );
+  const remarkPlugins = useMemo(() => {
+    const plugins = keepTextLayout ? markdownTextLayoutRemarkPlugins : keepLineBreaks ? markdownUserRemarkPlugins : markdownRemarkPlugins;
+    return splitMarkdownMetadata(normalizedMarkdown).data
+      ? [...chatFrontmatterPlugins, ...(plugins ?? [])]
+      : plugins;
+  }, [normalizedMarkdown, keepTextLayout, keepLineBreaks]);
   const trackFences = !isStreaming && !!onOpenFile;
   const fenceFiles = useMemo(
     () => (trackFences ? fenceFilePaths(normalizedMarkdown, cwd) : NO_FENCE_FILES),
@@ -384,14 +391,14 @@ export const MarkdownBody = memo(function MarkdownBody({ children, className, is
   const body = useMemo(() => (
     <StreamingMarkdown
       isStreaming={isStreaming}
-      remarkPlugins={keepTextLayout ? markdownTextLayoutRemarkPlugins : keepLineBreaks ? markdownUserRemarkPlugins : markdownRemarkPlugins}
+      remarkPlugins={remarkPlugins}
       rehypePlugins={onNavigateLink ? markdownBidiDocumentRehypePlugins : markdownBidiRehypePlugins}
       urlTransform={onOpenFile ? markdownUrlTransform : onNavigateLink ? markdownAppUrlTransform : undefined}
       components={components}
     >
       {normalizedMarkdown}
     </StreamingMarkdown>
-  ), [normalizedMarkdown, components, onOpenFile, onNavigateLink, keepLineBreaks, keepTextLayout, isStreaming]);
+  ), [normalizedMarkdown, components, onOpenFile, onNavigateLink, remarkPlugins, isStreaming]);
 
   return (
     <div className={["markdown-body markdown-bidi", className].filter(Boolean).join(" ")}>

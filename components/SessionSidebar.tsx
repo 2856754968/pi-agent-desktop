@@ -77,7 +77,8 @@ import {
   readLegacySessionUiFlags,
   type LegacySessionUiFlags,
 } from "@/lib/session-ui-legacy";
-import type { SessionUiStateRequest } from "@/lib/session-ui-state-shared";
+import { MAX_SESSION_UI_IDS_PER_REQUEST, type SessionUiStateRequest } from "@/lib/session-ui-state-shared";
+import { familiesToArchive } from "@/lib/session-tree";
 import {
   archiveProjectRoot,
   restoreProjectRoot,
@@ -935,6 +936,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // of only when the turn ends.
   const refetchedRunningIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
+    if (loading) return;
     const known = new Set(allSessions.map((s) => s.id));
     const missing = [...runningSessionIds].filter(
       (id) => !known.has(id) && !refetchedRunningIdsRef.current.has(id),
@@ -942,7 +944,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     if (missing.length === 0) return;
     missing.forEach((id) => refetchedRunningIdsRef.current.add(id));
     void loadSessions(false);
-  }, [runningSessionIds, allSessions, loadSessions]);
+  }, [loading, runningSessionIds, allSessions, loadSessions]);
 
   useEffect(() => {
     if (!selectedSessionId) return;
@@ -1452,11 +1454,30 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     },
   }), [openDomProjectMenu, requestWorktreeRemoval, resetWorktreeActions, selectedCwd, t]);
 
+  const archiveCandidates = useCallback((root: string) => {
+    const sessions = allSessions.filter((row) => (row.projectRoot ?? row.cwd) === root
+      && row.workspaceKind !== "chat" && !isChatCwd(row.cwd) && row.relation?.kind !== "scheduled");
+    const keys = new Set(sessions.map(workspaceKeyOf));
+    return [...keys].flatMap((key) => familiesToArchive({
+      sessions, uiState: sessionUi.state, runningIds: runningSessionIds,
+      unreadIds: unreadSessionIds, selectedSessionId: selectedSessionId ?? null,
+    }, key, "all", Date.now())).filter((id) => !pinnedSessions.has(id) && !archivedSessions.has(id));
+  }, [allSessions, archivedSessions, isChatCwd, pinnedSessions, runningSessionIds, selectedSessionId, sessionUi.state, unreadSessionIds]);
+
+  const archiveProjectSessions = useCallback((root: string) => {
+    closeProjectMenu();
+    const ids = archiveCandidates(root);
+    for (let offset = 0; offset < ids.length; offset += MAX_SESSION_UI_IDS_PER_REQUEST) {
+      applySessionUiChange({ action: "set", ids: ids.slice(offset, offset + MAX_SESSION_UI_IDS_PER_REQUEST), archived: true });
+    }
+  }, [applySessionUiChange, archiveCandidates, closeProjectMenu]);
+
   const showNativeProjectMenu = useCallback(async (projectRoot: string, at: NativeMenuPoint, archived = false): Promise<boolean> => {
     setProjectMenu({ root: projectRoot, archived });
     setProjectMenuPos(null);
     setProjectBranchMenu(null);
     setProjectRevealError(null);
+    const archiveCount = archived ? 0 : archiveCandidates(projectRoot).length;
     const shown = await showNativeMenu(archived ? [
       { label: t("sidebar.restoreProject"), onSelect: () => restoreProject(projectRoot) },
       { label: revealProjectLabel, onSelect: () => void revealProjectInFileManager(projectRoot) },
@@ -1471,13 +1492,14 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       { kind: "separator" as const },
       { label: t(pinnedProjects.has(projectRoot) ? "sidebar.unpinProject" : "sidebar.pinProject"), onSelect: () => toggleProjectPin(projectRoot) },
       { label: t("sidebar.archiveProject"), onSelect: () => archiveProject(projectRoot) },
+      ...(archiveCount ? [{ label: t("sidebar.archiveAllSessions", { count: archiveCount }), onSelect: () => archiveProjectSessions(projectRoot) }] : []),
       ...(projectSessionsToDelete(projectRoot).ids.length > 0
         ? [{ label: t("sidebar.deleteProjectSessions", { count: projectSessionsToDelete(projectRoot).ids.length }), onSelect: () => requestProjectSessionsDelete(projectRoot) }]
         : []),
     ], at);
     setProjectMenu((current) => (current?.root === projectRoot ? null : current));
     return shown;
-  }, [archiveProject, onOpenTerminal, pinnedProjects, projectSessionsToDelete, toggleProjectPin, requestProjectSessionsDelete, restoreProject, startProjectRename, revealProjectInFileManager, revealProjectLabel, showNativeBranchMenu, showNativeWorktreeMenu, t]);
+  }, [archiveCandidates, archiveProject, archiveProjectSessions, onOpenTerminal, pinnedProjects, projectSessionsToDelete, toggleProjectPin, requestProjectSessionsDelete, restoreProject, startProjectRename, revealProjectInFileManager, revealProjectLabel, showNativeBranchMenu, showNativeWorktreeMenu, t]);
 
   /** "…" opens the menu under the button; a right-click opens it at the cursor. */
   const openProjectMenu = useCallback((e: React.MouseEvent<HTMLElement>, projectRoot: string, archived = false) => {
@@ -2531,6 +2553,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
             closeProjectMenu();
             toggleProjectPin(root);
           }}
+          archiveSessionsCount={archiveCandidates(projectMenu.root).length}
+          onArchiveSessions={() => archiveProjectSessions(projectMenu.root)}
           deleteSessionsCount={projectSessionsToDelete(projectMenu.root).ids.length}
           onDeleteSessions={() => {
             const root = projectMenu.root;
@@ -2896,7 +2920,7 @@ function SessionItem({
   // back to the compact /skill:name args command the user typed before using
   // it as the auto-name fallback, mirroring MessageView's rendering.
   const displayFirstMessage = skillExpansionToCommand(session.firstMessage) ?? session.firstMessage;
-  const title = sideTitle ?? (session.name || displayFirstMessage.slice(0, 50) || session.id.slice(0, 12));
+  const title = sideTitle ?? (session.name || Array.from(displayFirstMessage).slice(0, 50).join("") || session.id.slice(0, 12));
 
   const startRename = useCallback(() => {
     if (session.transient) return;

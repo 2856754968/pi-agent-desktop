@@ -1,3 +1,4 @@
+import { ruLocale } from "./messages/ru.ts";
 import { koLocale } from "./messages/ko.ts";
 import { enLocale } from "./messages/en.ts";
 import { zhCNLocale } from "./messages/zh-CN.ts";
@@ -11,7 +12,7 @@ import type { Locale, LocalePlugin } from "./types";
  * them directly. This fork-owned layer applies additions, replacements, and
  * deliberate deletions to immutable copies before the UI reads them.
  */
-const FORK_MESSAGE_PATCHES: Record<Exclude<Locale, "ko">, {
+const FORK_MESSAGE_PATCHES: Record<Exclude<Locale, "ko" | "ru">, {
   set: Record<string, string>;
   remove: readonly string[];
 }> = {
@@ -3163,9 +3164,12 @@ export const forkLocalePlugins: LocalePlugin[] = [
   desktopEnglish,
   withForkMessages(zhCNLocale, FORK_MESSAGE_PATCHES["zh-CN"]),
   withForkMessages(zhTWLocale, FORK_MESSAGE_PATCHES["zh-TW"]),
-  { ...koLocale, messages: Object.fromEntries(Object.entries(desktopEnglish.messages).map(([key, fallback]) => [
-    key, key in FORK_MESSAGE_PATCHES.en.set ? fallback : koLocale.messages[key] ?? fallback,
-  ])) },
+  ...[koLocale, ruLocale].map((plugin) => ({
+    ...plugin,
+    messages: Object.fromEntries(Object.entries(desktopEnglish.messages).map(([key, fallback]) => [
+      key, key in FORK_MESSAGE_PATCHES.en.set ? fallback : plugin.messages[key] ?? fallback,
+    ])),
+  })),
 ];
 
 /** Test helpers use the same final English pack the provider supplies. */

@@ -33,7 +33,7 @@ function contrast(a, b, baseToken) {
   const base = composite(parseColor(baseToken), [255, 255, 255]);
   const resolve = (token) => composite(parseColor(token), base);
   const luminance = (rgb) => {
-    const channels = rgb.map((part) => {
+    const [red, green, blue] = rgb.map((part) => {
       const value = part / 255;
       return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
     });

@@ -1,3 +1,4 @@
+import { sliceText } from "./text-cut";
 import type { AppReleaseHighlights } from "@/lib/app-update-types";
 
 /** Chinese summaries stay within 20 characters; English gets a comparable width. */
@@ -26,7 +27,7 @@ export function summarizeReleaseHighlights(
   const more = usesChinese ? "等" : ", …";
 
   const first = titles[0];
-  if (first.length > max) return `${first.slice(0, max - 1)}…`;
+  if (first.length > max) return `${sliceText(first, 0, max - 1)}…`;
 
   let line = first;
   for (let index = 1; index < titles.length; index++) {

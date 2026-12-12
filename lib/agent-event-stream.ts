@@ -17,6 +17,12 @@ export interface AgentEventStreamSession {
   /** What is under way (AgentSessionWrapper.runState()); `connected` carries it whole. */
   runState?(): AgentRunStateFields;
   isExtensionShutdownRequested?(): boolean;
+  /**
+   * An extension's custom footer and header as they are now, `null` lines for none. Only their
+   * changes are events, so every opening stream is told them: its page may show ones from before
+   * it lost the stream, or from the wrapper this one replaced.
+   */
+  extensionFrameEvents?(): AgentEventLike[];
   onEvent(listener: (event: AgentEventLike, seq?: number) => void, options?: { replayHeld?: boolean }): () => void;
   /** The session's event log (lib/agent-event-log.ts); a session without one is never resumed. */
   readonly eventEpoch?: string;
@@ -364,6 +370,7 @@ export function createAgentEventStream(
             });
             info.connectedAt = Date.now();
           }
+          for (const event of session.extensionFrameEvents?.() ?? []) forwardEvent(event, snapshot);
           for (const { event, seq } of bufferedEvents) forwardEvent(event, snapshot, seq);
           if (snapshot !== undefined && snapshot !== null) {
             forwardEvent({ type: "message_start", message: snapshot }, undefined);

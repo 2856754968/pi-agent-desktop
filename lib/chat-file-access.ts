@@ -66,7 +66,7 @@ export function extractUserNamedPaths(text: string): string[] {
     return " ";
   });
 
-  const bare = /(?<![\w.~/:@\\-])((?:file:\/\/)?(?:~[\\/]|\/|[A-Za-z]:[\\/])(?:\\ |[^\s"'`<>|*?])*)/g;
+  const bare = /(?:^|[^\w.~/:@\\-])((?:file:\/\/)?(?:~[\\/]|\/|[A-Za-z]:[\\/])(?:\\ |[^\s"'`<>|*?])*)/g;
   for (const match of withoutQuoted.matchAll(bare)) add(match[1] as string);
 
   return found.slice(0, MAX_NAMED_PATHS);

@@ -245,17 +245,22 @@ export function ModelSelector({
       </button>
 
       {open && anchorRect && (() => {
+        const viewportTop = window.visualViewport?.offsetTop ?? 0;
+        const viewportLeft = window.visualViewport?.offsetLeft ?? 0;
         const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
         const viewportWidth = window.visualViewport?.width ?? window.innerWidth;
-        const spaceAbove = anchorRect.top - 8;
-        const spaceBelow = viewportHeight - anchorRect.bottom - 8;
+        // A trigger the keyboard covers (a Settings field) still gets a
+        // panel ending above the keyboard.
+        const aboveEnd = Math.min(anchorRect.top - 6, viewportTop + viewportHeight - 8);
+        const spaceAbove = aboveEnd - viewportTop - 8;
+        const spaceBelow = viewportTop + viewportHeight - anchorRect.bottom - 6 - 8;
         const openAbove = placement === "up" || spaceAbove > spaceBelow;
         const maxHeight = Math.max(120, Math.min(openAbove ? spaceAbove : spaceBelow, viewportHeight * 0.6));
-        const verticalPosition = openAbove
-          ? { bottom: viewportHeight - anchorRect.top + 6 }
+        const verticalPosition: CSSProperties = openAbove
+          ? { top: aboveEnd, transform: "translateY(-100%)" }
           : { top: anchorRect.bottom + 6 };
         const horizontalPosition: CSSProperties = isMobile
-          ? { left: 8, right: 8, maxWidth: "calc(100vw - 16px)" }
+          ? { left: viewportLeft + 8, width: Math.max(0, viewportWidth - 16) }
           : { left: anchorRect.left, width: "max-content", minWidth: anchorRect.width, maxWidth: Math.max(anchorRect.width, viewportWidth - anchorRect.left - 8) };
 
         return (

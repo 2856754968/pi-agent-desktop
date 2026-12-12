@@ -1,7 +1,7 @@
 import { existsSync } from "fs";
 import { stat } from "fs/promises";
 import { resolve } from "path";
-import { createAgentSessionServices, getAgentDir, type SettingsManager } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type SettingsManager } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import {
   loadModelsWithCache,
@@ -11,11 +11,10 @@ import {
 } from "@/lib/models-cache";
 import { orderSelectorModels, resolveVisibleModels, selectInitialModelScope } from "@/lib/model-scope";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
-import { projectTrustReloadOptions } from "@/lib/project-trust";
+import { createSettingsManagerForCwd, getModelRuntimeForCwd } from "@/lib/model-runtime";
 import { chatWorkspaceDir, isChatFolderPath, isChatWorkspacePath } from "@/lib/chat-workspace";
 import { readChatSettings, resolveChatStartDefaults } from "@/lib/chat-settings";
-import { llamaCppExtension } from "@/lib/pi-sdk-internals";
-import { providerDisplayNames, rememberProviderModels, withDeferredProviderModels } from "@/lib/deferred-provider-models";
+import { providerDisplayNames, withDeferredProviderModels } from "@/lib/deferred-provider-models";
 import { inferRemovedWorktree } from "@/lib/worktree";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 
@@ -29,27 +28,19 @@ async function loadModels(cwd: string): Promise<ModelsData> {
   const thinkingLevelMaps: Record<string, Record<string, string | null>> = {};
 
   const agentDir = getAgentDir();
-  // Gate untrusted project extensions: enumerating models still imports and
-  // runs a repository's .pi/extensions factories, so honor project trust here
-  // too (see lib/project-trust.ts, #236).
-  const trustReloadOptions = projectTrustReloadOptions(cwd, agentDir);
-  const services = await createAgentSessionServices({
-    cwd,
-    agentDir,
-    resourceLoaderOptions: { extensionFactories: [llamaCppExtension] },
-    ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
-  });
-  const modelError = services.modelRuntime.getError();
-  const settings: SettingsManager = services.settingsManager;
-  await rememberProviderModels(services.modelRuntime);
+  // Gate untrusted project extensions and settings before picking or building
+  // a ModelRuntime (`createSettingsManagerForCwd`, `getModelRuntimeForCwd`).
+  const settings: SettingsManager = createSettingsManagerForCwd(cwd, agentDir);
+  const modelRuntime = await getModelRuntimeForCwd(cwd, settings, agentDir);
+  const modelError = modelRuntime.getError();
+  const providerNames = providerDisplayNames(modelRuntime);
   // `enabledModels` supports globs and fuzzy patterns, so resolve it the same
   // way the CLI does instead of comparing pattern strings literally (#307).
   const scope = await resolveVisibleModels(
-    withDeferredProviderModels(services.modelRuntime),
+    withDeferredProviderModels(modelRuntime),
     settings.getEnabledModels(),
   );
   const { visible, thinkingLevelPins, warnings } = scope;
-  const providerNames = providerDisplayNames(services.modelRuntime);
   modelList = orderSelectorModels(scope).map((m) => ({
     id: m.id,
     name: m.name,

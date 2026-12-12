@@ -1,3 +1,4 @@
+import { sliceText } from "./text-cut";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { existsSync, mkdirSync, readFileSync } from "fs";
 import { dirname, join } from "path";
@@ -187,7 +188,7 @@ function pushLocale(locale: string): PushLocale {
 /** Keep error text and dialog titles to one short line on a lock screen. */
 function shortDetail(detail: string | undefined): string {
   const line = (detail ?? "").replace(/\s+/g, " ").trim();
-  return line.length > 140 ? `${line.slice(0, 139)}…` : line;
+  return line.length > 140 ? `${sliceText(line, 0, 139)}…` : line;
 }
 
 export function sessionPushPayload(

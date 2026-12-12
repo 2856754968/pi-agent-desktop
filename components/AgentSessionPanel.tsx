@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
-import { sideChatTitle } from "@/lib/session-family";
+import { canDeleteFamilyMember, sideChatTitle } from "@/lib/session-family";
 import { useI18n } from "@/hooks/useI18n";
 import type { SessionInfo, SubagentSessionStatus } from "@/lib/types";
 import { isImeComposing } from "@/lib/ime";
@@ -18,8 +18,8 @@ interface Props {
   onToggleSideTab?: (sessionId: string) => void;
   /** Forks the main agent into a side chat and opens its tab; answers the refusal to show, or null. */
   onNewSideChat?: () => Promise<string | null>;
-  /** Deletes one side chat and its tab; answers the failure to show, or null. */
-  onDeleteSideChat?: (sessionId: string) => Promise<string | null>;
+  /** Deletes a side chat or settled subagent and any open tab; answers the failure to show, or null. */
+  onDeleteSession?: (sessionId: string) => Promise<string | null>;
 }
 
 export function sessionTitle(session: SessionInfo): string {
@@ -318,7 +318,7 @@ function RowButton({ title, pressed, danger, disabled, onClick, children }: {
   );
 }
 
-export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, runningSessionIds, onSelectSession, openSideTabIds, onToggleSideTab, onNewSideChat, onDeleteSideChat }: Props) {
+export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, runningSessionIds, onSelectSession, openSideTabIds, onToggleSideTab, onNewSideChat, onDeleteSession }: Props) {
   const { t } = useI18n();
   const [newSideChatPending, setNewSideChatPending] = useState(false);
   const [sideChatError, setSideChatError] = useState<string | null>(null);
@@ -335,12 +335,12 @@ export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, r
       setNewSideChatPending(false);
     }
   };
-  const handleDeleteSideChat = async (sessionId: string) => {
+  const handleDeleteSession = async (sessionId: string) => {
     setConfirmDeleteId(null);
-    if (!onDeleteSideChat) return;
+    if (!onDeleteSession) return;
     setSideChatError(null);
     try {
-      setSideChatError(await onDeleteSideChat(sessionId));
+      setSideChatError(await onDeleteSession(sessionId));
     } catch (error) {
       setSideChatError(error instanceof Error ? error.message : String(error));
     }
@@ -475,7 +475,7 @@ export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, r
                 sideTitle={session.relation?.kind === "side" ? sideChatTitle(session, t("agentSwitcher.sideChat"), subagents) : undefined}
                 tabShown={openSideTabIds?.has(session.id) ?? false}
                 onToggleTab={session.relation?.kind === "side" && onToggleSideTab ? () => onToggleSideTab(session.id) : undefined}
-                onDelete={session.relation?.kind === "side" && onDeleteSideChat ? () => setConfirmDeleteId(session.id) : undefined}
+                onDelete={canDeleteFamilyMember(session, runningSessionIds) && onDeleteSession ? () => setConfirmDeleteId(session.id) : undefined}
                 onStop={() => {
                   setSteerOpenId(null);
                   void controlSubagent(session.id, "abort");
@@ -486,11 +486,11 @@ export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, r
                   setSteerOpenId((current) => current === session.id ? null : session.id);
                 }}
               />
-              {confirmDeleteId === session.id && (
+              {confirmDeleteId === session.id && canDeleteFamilyMember(session, runningSessionIds) && (
                 <div role="alertdialog" aria-label={t("sidebar.delete")} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderBottom: "var(--hairline) solid var(--border)", background: "var(--bg)" }}>
                   <span style={{ flex: 1, minWidth: 0, color: "var(--text-muted)", fontSize: "var(--fs-caption)" }}>{t("sidebar.deleteChatBody")}</span>
                   <button type="button" className="agent-row-confirm" onClick={() => setConfirmDeleteId(null)}>{t("sidebar.cancel")}</button>
-                  <button type="button" className="agent-row-confirm is-danger" onClick={() => void handleDeleteSideChat(session.id)}>{t("sidebar.delete")}</button>
+                  <button type="button" className="agent-row-confirm is-danger" onClick={() => void handleDeleteSession(session.id)}>{t("sidebar.delete")}</button>
                 </div>
               )}
               {steerOpenId === session.id && runningSessionIds.has(session.id) && (

@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import test from "node:test";
+import { mock, test } from "node:test";
+import { createJiti } from "jiti";
+import { fileURLToPath } from "node:url";
+import { renderHook } from "./__fixtures__/react-hook-shim.mjs";
+
+const shimPath = fileURLToPath(new URL("./__fixtures__/react-hook-shim.mjs", import.meta.url));
+const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { react: shimPath } });
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 import { Script } from "node:vm";
 import ts from "typescript";
 
@@ -49,6 +56,7 @@ function setup(fetchImpl, openLoad = null) {
   for (const name of ["ModelError", "ModelNames", "ModelScopeWarnings", "ModelThinkingLevels", "ModelThinkingLevelMaps", "ModelList", "NewSessionDefaultModel", "NewSessionDefaultThinkingLevel", "SavedDefaultThinkingLevel"]) {
     context[`set${name}`] = (value) => writes.push([name, value]);
   }
+  context.setDefaultThinkingLevel = context.setNewSessionDefaultThinkingLevel;
   context.loadModels = loadScript.runInNewContext(context);
   return { context, writes, delays, run: () => retryScript.runInNewContext(context) };
 }
@@ -150,4 +158,199 @@ test("a hung session read delays the model list only up to the cap", async () =>
   await state.run();
   assert.deepEqual(state.delays, [state.context.MODELS_AFTER_SESSION_MAX_WAIT_MS]);
   assert.equal(fetched.length, 1);
+});
+
+const { useSessionModels } = await jiti.import("./useSessionModels.ts");
+
+async function setupModels(t, fetchImpl, { initialChoices = null, sessionId = null } = {}) {
+  const savedFetch = globalThis.fetch;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  let attempts = 0;
+  globalThis.fetch = async (url, init) => { attempts++; return fetchImpl(url, init); };
+  let props = {
+    isNew: true,
+    session: null,
+    newSessionCwd: "/project",
+    context: undefined,
+    initialChoices,
+    modelsRefreshKey: 0,
+    onNewSessionChoicesChange: undefined,
+    addNotice() {},
+    sessionIdRef: { current: sessionId },
+    ensuringNewSessionRef: { current: null },
+    agentRunningRef: { current: false },
+    bashRunningRef: { current: false },
+    sessionHookMountedRef: { current: true },
+    loadSessionRef: { current: async () => null },
+  };
+  const hook = renderHook(useSessionModels, props);
+  let tornDown = false;
+  const teardown = async () => {
+    if (tornDown) return;
+    tornDown = true;
+    hook.unmount();
+    mock.timers.reset();
+    await settle();
+    globalThis.fetch = savedFetch;
+  };
+  t.after(teardown);
+  const step = async () => { await settle(); hook.flush(); };
+  const tick = async (ms) => { mock.timers.tick(ms); await step(); };
+  // A new modelsRefreshKey: the load under way is cancelled and another starts.
+  const refresh = () => { props = { ...props, modelsRefreshKey: props.modelsRefreshKey + 1 }; hook.rerender(props); };
+  await step();
+  return { hook, step, tick, refresh, teardown, attempts: () => attempts, result: () => hook.result };
+}
+
+test("a fresh composer shows the reasoning level a model will start on, not one it does not offer (#1986)", async (t) => {
+  // models.json maps medium (and minimal) to null: pi starts the model on the next level up.
+  const state = await setupModels(t, async () => Response.json({
+    models: { "local:plain": "Plain", "local:qwen": "Qwen" },
+    modelList: [{ provider: "local", id: "plain", name: "Plain" }, { provider: "local", id: "qwen", name: "Qwen" }],
+    defaultModel: { provider: "local", modelId: "qwen" },
+    defaultThinkingLevel: "medium",
+    thinkingLevels: {
+      "local:plain": ["off", "minimal", "low", "medium", "high"],
+      "local:qwen": ["off", "low", "high", "xhigh"],
+    },
+  }));
+  assert.equal(state.result().displayThinkingLevel, "high", "the default model");
+
+  await state.result().handleModelChange("local", "plain");
+  await state.step();
+  assert.equal(state.result().displayThinkingLevel, "medium");
+  await state.result().handleModelChange("local", "qwen");
+  await state.step();
+  assert.equal(state.result().displayThinkingLevel, "high", "a model switched to");
+
+  // A level picked on another model is sent as picked; pi moves it the same way.
+  await state.result().handleModelChange("local", "plain");
+  await state.result().handleThinkingLevelChange("minimal");
+  await state.step();
+  assert.equal(state.result().displayThinkingLevel, "minimal");
+  await state.result().handleModelChange("local", "qwen");
+  await state.step();
+  assert.equal(state.result().displayThinkingLevel, "low");
+  assert.equal(state.result().thinkingLevelOverrideRef.current, "minimal");
+});
+
+test("a session started behind a fresh composer keeps the picked level across a model switch (#1986)", async (t) => {
+  const levels = {
+    "local:plain": ["off", "minimal", "low", "medium", "high"],
+    "local:qwen": ["off", "low", "high", "xhigh"],
+    "local:other": ["off", "low", "medium", "high"],
+  };
+  // pi's session: set_model takes the default level (no per-model level here) and clamps it,
+  // set_thinking_level clamps the level asked for.
+  const clamp = (model, level) => {
+    const order = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+    const supported = levels[model];
+    const at = order.indexOf(level);
+    return order.slice(at).find((item) => supported.includes(item))
+      ?? order.slice(0, at).reverse().find((item) => supported.includes(item)) ?? "off";
+  };
+  const pi = { model: "local:plain", level: "medium" };
+  const commands = [];
+  const state = await setupModels(t, async (url, init) => {
+    if (url.startsWith("/api/models")) {
+      return Response.json({
+        models: { "local:plain": "Plain", "local:qwen": "Qwen", "local:other": "Other" },
+        modelList: ["plain", "qwen", "other"].map((id) => ({ provider: "local", id, name: id })),
+        defaultModel: { provider: "local", modelId: "plain" },
+        defaultThinkingLevel: "medium",
+        thinkingLevels: levels,
+        thinkingLevelPins: { "local/qwen": "xhigh" },
+      });
+    }
+    if (url === "/api/agent/sid?systemPrompt=0") {
+      return Response.json({ state: { model: { provider: "local", id: pi.model.split(":")[1] }, thinkingLevel: pi.level } });
+    }
+    if (url === "/api/agent/sid" && init?.method === "POST") {
+      const command = JSON.parse(init.body);
+      commands.push(command.type === "set_model" ? `set_model ${command.modelId}` : `${command.type} ${command.level}`);
+      if (command.type === "set_model") {
+        pi.model = `${command.provider}:${command.modelId}`;
+        pi.level = clamp(pi.model, "medium");
+      }
+      if (command.type === "set_thinking_level") pi.level = clamp(pi.model, command.level);
+      return Response.json({ success: true, data: null });
+    }
+    throw new Error(`unexpected ${url}`);
+  }, { sessionId: "sid" });
+
+  // A pick, then a switch: pi runs the pick on the new model, as a start would.
+  await state.result().handleThinkingLevelChange("low");
+  await state.result().handleModelChange("local", "other");
+  await state.step();
+  assert.deepEqual(commands, ["set_thinking_level low", "set_model other", "set_thinking_level low"]);
+  assert.equal(pi.level, "low");
+  assert.equal(state.result().displayThinkingLevel, "low");
+
+  // No pick: a model's enabledModels pin is the level it starts on.
+  await state.result().handleThinkingLevelChange("auto");
+  commands.length = 0;
+  await state.result().handleModelChange("local", "qwen");
+  await state.step();
+  assert.deepEqual(commands, ["set_model qwen", "set_thinking_level xhigh"]);
+  assert.equal(pi.level, "xhigh");
+  assert.equal(state.result().displayThinkingLevel, "xhigh");
+
+  // Neither: the composer shows the level pi took.
+  commands.length = 0;
+  await state.result().handleModelChange("local", "other");
+  await state.step();
+  assert.deepEqual(commands, ["set_model other"]);
+  assert.equal(pi.level, "medium");
+  assert.equal(state.result().displayThinkingLevel, "medium");
+});
+
+test("a level picked while a started session's model switch is in flight, or back to automatic, is the level pi runs (#1986)", async (t) => {
+  const levels = { "local:plain": ["off", "minimal", "low", "medium", "high"], "local:other": ["off", "low", "medium", "high"] };
+  // pi's session: set_model takes the default level (no per-model level here); its answer can wait.
+  const pi = { model: "local:plain", level: "medium" };
+  let holdSetModel = null;
+  const state = await setupModels(t, async (url, init) => {
+    if (url.startsWith("/api/models")) {
+      return Response.json({
+        models: { "local:plain": "Plain", "local:other": "Other" },
+        modelList: ["plain", "other"].map((id) => ({ provider: "local", id, name: id })),
+        defaultModel: { provider: "local", modelId: "plain" },
+        defaultThinkingLevel: "medium",
+        thinkingLevels: levels,
+      });
+    }
+    if (url === "/api/agent/sid?systemPrompt=0") {
+      return Response.json({ state: { model: { provider: "local", id: pi.model.split(":")[1] }, thinkingLevel: pi.level } });
+    }
+    if (url === "/api/agent/sid" && init?.method === "POST") {
+      const command = JSON.parse(init.body);
+      if (command.type === "set_model") {
+        if (holdSetModel) await holdSetModel;
+        pi.model = `${command.provider}:${command.modelId}`;
+        pi.level = "medium";
+      }
+      if (command.type === "set_thinking_level") pi.level = command.level;
+      return Response.json({ success: true, data: null });
+    }
+    throw new Error(`unexpected ${url}`);
+  }, { sessionId: "sid" });
+
+  // The pick reaches pi before the switch does, which then puts the default in its place.
+  let release;
+  holdSetModel = new Promise((resolve) => { release = resolve; });
+  const switching = state.result().handleModelChange("local", "other");
+  await state.step();
+  await state.result().handleThinkingLevelChange("low");
+  holdSetModel = null;
+  release();
+  await switching;
+  await state.step();
+  assert.equal(pi.level, "low");
+  assert.equal(state.result().displayThinkingLevel, "low");
+
+  // Back to automatic: pi runs the level the composer shows for it, not the earlier pick.
+  await state.result().handleThinkingLevelChange("auto");
+  await state.step();
+  assert.equal(state.result().displayThinkingLevel, "medium");
+  assert.equal(pi.level, "medium");
 });

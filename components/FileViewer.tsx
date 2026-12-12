@@ -23,7 +23,7 @@ import { HIDDEN_PAGE_GRACE_MS, usePageHiddenFor } from "@/hooks/usePageHidden";
 import { DelimitedTable } from "./DelimitedTable";
 import { isDelimitedTablePath } from "@/lib/delimited-table";
 import { type FileLineLocation, parseFileLineLocation, parsePdfPageFragment, resolveLocalFileHref, shouldOpenLocalFileInApp } from "@/lib/file-links";
-import { parseFrontmatter } from "@/lib/frontmatter";
+import { splitMarkdownMetadata } from "@/lib/frontmatter";
 import { markdownPreviewRehypePlugins, markdownPreviewRemarkPlugins, markdownUrlTransform, normalizeDisplayMath } from "@/lib/markdown";
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
 import { FrontmatterCard } from "./FrontmatterCard";
@@ -1578,14 +1578,14 @@ function TextFileViewer({
     }
   }, [requestedInitialDisplayMode, hasGitDiff, updateDisplayMode]);
 
-  const markdownPreview = useMemo(
-    () => (data?.language === "markdown" ? normalizeDisplayMath(data.content) : ""),
+  const frontmatter = useMemo(
+    () => (data?.language === "markdown" ? splitMarkdownMetadata(data.content) : null),
     [data],
   );
 
-  const frontmatter = useMemo(
-    () => (data?.language === "markdown" ? parseFrontmatter(data.content) : null),
-    [data],
+  const markdownPreview = useMemo(
+    () => (frontmatter ? normalizeDisplayMath(frontmatter.body) : ""),
+    [frontmatter],
   );
 
   const viewerContent = data?.content ?? "";

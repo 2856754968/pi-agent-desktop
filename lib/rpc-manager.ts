@@ -95,7 +95,9 @@ import { resolveShellTools } from "./powershell-settings";
 import { CHAT_ONLY_RESOURCE_LOADER_OPTIONS, contextFilesSystemPrompt } from "./chat-only";
 import { createExactSystemPromptExtension } from "./exact-system-prompt";
 import { createArtifactGuideExtension } from "./artifact-guide-extension";
-import { createPiWebBuiltinExtensions, createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
+import { ExtensionFrames } from "./extension-ui-host";
+import { prepareGitBranchSource } from "./extension-frame";
+import { createSideChatBuiltinExtensions, createPiWebBuiltinExtensions, createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
 import type { McpHost } from "./mcp-host";
 import type { DebugMcpHost, DebugSessionLifecycle, DebugWrapperSnapshot } from "./debug-types";
 import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command";
@@ -545,7 +547,20 @@ export class AgentSessionWrapper {
   /** Custom requests a web card answers (ADR 0008), by request id. */
   private claimedCustomUis = new Map<string, CustomUiClaim>();
   private extensionUiAbortController = new AbortController();
-  private extensionStatuses = new Map<string, string>();
+  private readonly frames = new ExtensionFrames({
+    cwd: () => this.inner.sessionManager.getCwd(),
+    isAlive: () => this.isAlive(),
+    emit: (event) => this.emit(event as AgentEvent),
+    availableProviderCount: () => {
+      // pi's TUI counts the scoped models' providers, or every available one without a scope.
+      const scoped = this.inner.scopedModels ?? [];
+      const models = scoped.length > 0
+        ? scoped.map((entry) => entry.model)
+        : this.inner.modelRuntime.getAvailableSnapshot?.() ?? [];
+      return new Set(models.map((model) => model.provider)).size;
+    },
+  });
+  private readonly extensionStatuses = this.frames.extensionStatuses;
   private extensionWidgets = new Map<string, ExtensionWidgetItem>();
   private activeExtensionWidgets = new Map<string, ActiveExtensionWidget>();
   private extensionWidgetGenerations = new Map<string, number>();
@@ -980,6 +995,7 @@ export class AgentSessionWrapper {
     this.unsubscribe = this.inner.subscribe((event: AgentEvent) => {
       this.lastEventType = typeof event.type === "string" ? event.type : null;
       this.lastEventAt = Date.now();
+      this.frames.scheduleExtensionFrameRender();
       if (event.type === "agent_start") {
         this.agentRunNeedsCompletion = true;
         this.runStartedAt ??= Date.now();
@@ -1681,6 +1697,18 @@ export class AgentSessionWrapper {
       this.notifyIssue({ type: "error", message });
       return;
     }
+    // So is what an extension says with ctx.ui.notify() then: pi's TUI shows it as the session
+    // opens, while no page has subscribed yet here.
+    if (
+      event.type === "extension_ui_request"
+      && event.method === "notify"
+      && this.startupNotices
+      && !this.extensionsBound
+      && this.startupNotices.length < STARTUP_NOTICE_LIMIT
+      && !this.startupNotices.includes(event)
+    ) {
+      this.startupNotices.push(event);
+    }
     if (
       event.type === "extension_ui_request"
       && this.blockingUiWaiters.size > 0
@@ -1777,6 +1805,11 @@ export class AgentSessionWrapper {
     // flushed after writing its own generated entries.
     (manager as unknown as { flushed: boolean }).flushed = true;
     cacheSessionPath(this.inner.sessionId, sessionFile);
+  }
+
+  /** What an opening event stream sends right after `connected`: the footer and header there are now. */
+  extensionFrameEvents() {
+    return this.frames.extensionFrameEvents();
   }
 
   /**
@@ -2249,6 +2282,8 @@ export class AgentSessionWrapper {
           thinkingLevel: this.inner.agent.state?.thinkingLevel ?? "off",
           extensionStatuses: this.getExtensionStatuses(),
           extensionWidgets: this.getExtensionWidgets(),
+          extensionFooter: this.frames.getExtensionFooter(),
+          extensionHeader: this.frames.getExtensionHeader(),
           routedModel: this.getRoutedModel(),
           cacheWarming: this.getCacheWarming(),
         };
@@ -2491,7 +2526,7 @@ export class AgentSessionWrapper {
         ));
         const active = new Set<string>(this.inner.getActiveToolNames());
         // The definition's description is not always what the model gets: `prepareLoadout`
-        // hooks rewrite the declared ones (codemode lists its nested tools and the MCP types).
+        // hooks rewrite the declared ones (codemode notes what a script call to a tool resolves to).
         const declared = new Map((this.inner.agent.state?.tools ?? []).map((t) => [t.name, t.description]));
         // Active and callable, but requests leave the declaration out: codemode's "only" mode
         // does this to active `direct` tools. The set is private to pi 0.99's AgentSession.
@@ -2565,6 +2600,7 @@ export class AgentSessionWrapper {
         await this.waitForExtensionsBound();
         this.extensionStatuses.clear();
         this.resetExtensionWidgetsForReload();
+        this.frames.resetExtensionFrames();
         this.syncProjectTrust();
         await this.inner.reload();
         this.reportReloadIssues();
@@ -2695,6 +2731,9 @@ export class AgentSessionWrapper {
     } finally {
       promptCounted();
       if (tracksMutation) this.activeMutatingCommands = Math.max(0, this.activeMutatingCommands - 1);
+      // A command can change what a footer reads with no session event to say so: pi tells only
+      // the extensions of a model picked while idle (`model_select`).
+      if (tracksMutation) this.frames.scheduleExtensionFrameRender();
       this.checkExtensionShutdown();
     }
   }
@@ -2736,6 +2775,7 @@ export class AgentSessionWrapper {
     this.completedToolEvents.clear();
     this.pendingParallelToolCalls.clear();
     this.clearExtensionWidgets(false);
+    this.frames.disposeExtensionFrames();
 
     const finishDispose = () => {
       try {
@@ -3493,6 +3533,7 @@ export class AgentSessionWrapper {
       setStatus: (key, text) => {
         if (text === undefined) this.extensionStatuses.delete(key);
         else this.extensionStatuses.set(key, text);
+        this.frames.scheduleExtensionFrameRender();
         this.emit({
           type: "extension_ui_request",
           id: randomUUID(),
@@ -3538,8 +3579,8 @@ export class AgentSessionWrapper {
           widgetPlacement: options?.placement,
         } as ExtensionUiRequest as AgentEvent);
       },
-      setFooter: () => {},
-      setHeader: () => {},
+      setFooter: (factory) => this.frames.setFooter(factory),
+      setHeader: (factory) => this.frames.setHeader(factory),
       setTitle: (title) => {
         this.emit({
           type: "extension_ui_request",
@@ -3615,6 +3656,7 @@ export class AgentSessionWrapper {
         }
         this.extensionStatuses.clear();
         this.resetExtensionWidgetsForReload();
+        this.frames.resetExtensionFrames();
         this.syncProjectTrust();
         await this.inner.reload({
           beforeSessionStart: () => {
@@ -4655,6 +4697,8 @@ export async function startRpcSession(
     const builtins = subagentResources || chatOnly || sideChatTools
       ? undefined
       : await createPiWebBuiltinExtensions({ agentDir });
+    // A side chat loads only `codemode`, where a normal session loads all three (ADR 0007).
+    const sideBuiltins = sideChatTools ? await createSideChatBuiltinExtensions() : [];
     const subagentCodemode = subagentResources?.codemode
       ? await createSubagentCodemodeExtension({
           agentDir,
@@ -4684,6 +4728,7 @@ export async function startRpcSession(
         : []),
       ...(skillsBinding?.loaderOptions.extensionFactories ?? []),
     ];
+    await prepareGitBranchSource();
     const extensionEvents = createEventBus();
     const webPlugins = new WebPluginHost(extensionEvents);
     const services = await createAgentSessionServices({
@@ -4734,7 +4779,7 @@ export async function startRpcSession(
         : {
             extensionFactories: [
               llamaCppExtension,
-              ...(builtins?.extensions ?? []),
+              ...(builtins?.extensions ?? sideBuiltins),
               createReadOnlyMcpPolicyExtension(),
               ...(sideChatTools ? [createSideChatToolPolicyExtension(resolveShellTools(sideExecutableToolNames(pinnedToolNames, sideSystemMessages), settingsManager.getDefaultTools()))] : []),
               createArtifactGuideExtension(),

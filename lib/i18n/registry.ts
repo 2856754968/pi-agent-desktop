@@ -36,6 +36,7 @@ export function resolveBrowserLocale(languages: readonly string[]): Locale {
       || normalized === "zh-hant" || normalized.startsWith("zh-hant-")) return "zh-TW";
     if (normalized.startsWith("zh-")) return "zh-CN";
     if (normalized === "ko" || normalized.startsWith("ko-")) return "ko";
+    if (normalized === "ru" || normalized.startsWith("ru-")) return "ru";
   }
   return "en";
 }
