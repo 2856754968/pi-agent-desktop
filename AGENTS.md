@@ -83,6 +83,7 @@ Read the relevant topic before changing it. Fork notes take precedence where the
 - [Settings UI](docs/agents/settings-ui.md) and [fork UI](docs/agents/fork-ui.md) cover shared controls, plugins, skills and layout.
 - [Scheduled tasks](docs/agents/scheduled-tasks.md), [artifacts and previews](docs/agents/artifacts.md) and [client platform](docs/agents/client-platform.md).
 - [Remote relay](docs/remote-relay.md) and [relay deployment](docs/remote-relay-deploy.md).
+- [Workspace terminals](docs/terminal.md) covers moving a running terminal between the right panel and the bottom dock.
 - [Desktop shell and packaging](docs/agents/fork-desktop.md) and [chat workspace](docs/agents/fork-chat-workspace.md).
 
 ## Hard rules
@@ -95,6 +96,7 @@ The linked notes explain the regressions these rules prevent.
 - The composer sends exactly one `onSend` per submit; a second raw send restores the text into the box. ([fork-sessions](docs/agents/fork-sessions.md))
 - Do not re-add the legacy `auto_compaction_*` event cases or a manual DeepSeek xhigh clamp. ([fork-sessions](docs/agents/fork-sessions.md))
 - `enabledModels`: never compare patterns as strings, never assume `provider/*` covers a provider, never rebuild the list from `getAvailable()`; every toggle is a minimal edit and only `resync` repairs entries. ([fork-models](docs/agents/fork-models.md))
+- Create model runtimes through `createAppModelRuntime()` and pass a runtime to `createAgentSessionServices()` so the excluded Google AI Ultra provider stays out. ([models](docs/agents/models.md))
 - Provider catalogs refresh over the network only when the user presses "Refresh catalog". ([fork-models](docs/agents/fork-models.md))
 - Credential deletes go through `removeStoredCredentialIfType()`, and both provider lists refresh after any auth change. ([fork-models](docs/agents/fork-models.md))
 - Built-in subagent profiles are switched off by name in `disabledBuiltIns`, never copied out to a `.md`; keep `SUBAGENT_NOTIFICATION_PREFIX` in code. ([fork-tools-subagents](docs/agents/fork-tools-subagents.md))
@@ -161,7 +163,7 @@ Status text, icon strokes and borders use `--danger` / `--warning` / `--success`
 
 <!-- BEGIN:nextjs-agent-rules -->
 
-# This is NOT the Next.js you know
+## This is NOT the Next.js you know
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 

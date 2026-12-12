@@ -25,7 +25,21 @@ export function terminalTabLabel(tab: TerminalTab, folderName: string): string {
   return tab.n > 1 ? `${folderName} (${tab.n})` : folderName;
 }
 
-export function restoreTerminalTabs(raw: string | null): { tabs: TerminalTab[]; activeId: string | null; open: boolean } {
+export type TerminalPosition = "right" | "bottom";
+
+export interface SavedTerminalTabs {
+  tabs: TerminalTab[];
+  /** The terminal selected in the right panel. */
+  activeId: string | null;
+  /** Whether the right panel was open. */
+  open: boolean;
+  /** The terminal selected in the bottom dock. */
+  dockActiveId: string | null;
+  dockOpen: boolean;
+}
+
+/** Data saved before the bottom dock existed has no dock fields and loads with the dock closed. */
+export function restoreTerminalTabs(raw: string | null): SavedTerminalTabs {
   try {
     const saved = JSON.parse(raw ?? "null");
     const tabs: TerminalTab[] = [];
@@ -37,8 +51,15 @@ export function restoreTerminalTabs(raw: string | null): { tabs: TerminalTab[]; 
         tabs.push({ id: tab.id, cwd: tab.cwd, n: Number.isSafeInteger(tab.n) && tab.n > 0 ? tab.n : 1, restored: true });
       }
     }
-    return { tabs, activeId: tabs.some((tab) => tab.id === saved.activeId) ? saved.activeId : null, open: saved?.open === true };
+    const known = (id: unknown) => tabs.find((tab) => tab.id === id)?.id ?? null;
+    return {
+      tabs,
+      activeId: known(saved?.activeId),
+      open: saved?.open === true,
+      dockActiveId: known(saved?.dockActiveId),
+      dockOpen: saved?.dockOpen === true,
+    };
   } catch {
-    return { tabs: [], activeId: null, open: false };
+    return { tabs: [], activeId: null, open: false, dockActiveId: null, dockOpen: false };
   }
 }

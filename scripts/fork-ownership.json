@@ -107,10 +107,10 @@
       "disposition": "accepted"
     },
     "app/layout.tsx": {
-      "risk": "low",
-      "drift": 18,
-      "reason": "native-theme.css import, branding title, dark-mode bootstrap script.",
-      "structuralDrift": 18,
+      "risk": "medium",
+      "drift": 30,
+      "reason": "native-theme.css import, branding title, dark-mode bootstrap script and telemetry reporter.",
+      "structuralDrift": 30,
       "disposition": "accepted"
     },
     "eslint.config.mjs": {
@@ -269,6 +269,9 @@
     "app/api/appearance/fonts/",
     "components/StreamingMarkdown.tsx",
     "components/LazyTerminalPanel.tsx",
+    "components/TerminalDock.tsx",
+    "components/TerminalHost.tsx",
+    "components/TerminalMenu.tsx",
     "lib/terminal-theme.ts",
     "lib/terminal-shells.ts",
     "lib/terminal-shells.test.mjs",

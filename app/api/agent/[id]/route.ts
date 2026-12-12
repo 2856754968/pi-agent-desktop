@@ -6,6 +6,8 @@ import { cwdMissingBody, missingCwdFromBody } from "@/lib/missing-cwd";
 import { EXTENSION_REPORTED_CODE } from "@/lib/agent-client";
 import { errorMessage, httpErrorStatus, refusal } from "@/lib/errors";
 import { isComposerSubmissionId, readComposerReceipt, recordComposerReceipt, type ComposerReceipt } from "@/lib/composer-receipts";
+import { readRelayMark } from "@/lib/relay/mark";
+import { recordUsage } from "@/lib/telemetry/store";
 
 // POST /api/agent/[id] - Send a command to an existing session
 export async function POST(
@@ -37,6 +39,8 @@ export async function POST(
     if ((body.type === "prompt" || body.type === "queue_composer") && isComposerSubmissionId(body.composerSubmissionId)) {
       submissionId = body.composerSubmissionId;
     }
+    // A paired phone (Settings › Remote relay) sending a prompt; proxy.ts already refused forged marks.
+    if (commandType === "prompt" && readRelayMark(req)) recordUsage("relay.prompt");
     const requestedToolNames = body.toolNames;
     if (
       requestedToolNames !== undefined

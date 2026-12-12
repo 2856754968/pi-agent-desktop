@@ -9,6 +9,7 @@ import { ensureChatWorkspace, isChatWorkspacePath } from "@/lib/chat-workspace";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 import { isThinkingLevel } from "@/lib/thinking-levels";
 import { errorMessage, httpErrorStatus, refusal } from "@/lib/errors";
+import { recordUsage } from "@/lib/telemetry/store";
 
 function parseThinkingLevel(value: unknown): ThinkingLevel | undefined {
   if (value === undefined) return undefined;
@@ -96,6 +97,7 @@ export async function POST(req: Request) {
 
     const result = await session.send(promptCommand);
     promptAccepted = promptCommand.type === "prompt";
+    recordUsage(chatWorkspace ? "session.new.chat" : "session.new.project");
 
     return NextResponse.json({
       success: true,
