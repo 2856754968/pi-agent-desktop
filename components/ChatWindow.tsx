@@ -60,7 +60,8 @@ import { lastTurnHitChatShellBlock } from "@/lib/chat-shell-block";
 import { assignMessageKeys, createMessageKeyTracker } from "@/lib/message-keys";
 import { WebCardContext, type WebCardContextValue } from "@/components/web-card-context";
 import { useWebCards } from "@/hooks/useWebCards";
-import { visibleExtensionWidgets } from "@/lib/extension-widgets";
+import { isTauriDesktop } from "@/lib/desktop-native";
+import { visibleExtensionLayout } from "@/lib/extension-widgets";
 
 interface Props {
   session: SessionInfo | null;
@@ -372,7 +373,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     retryInfo, reconnecting, composerDelivery, contextUsage, forkingEntryId, summarizationRetry, automation, handleSetAutomation,
     isCompacting, compactError, compactNotice, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
     slashCommands, slashCommandsLoading, queuedMessages,
-    notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused,
+    notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter: footer, extensionHeader: header, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused,
     webCardWaits, webCardFallbacks, webCardsRevision, answerWebCard, messageWebCard, fallBackWebCard, commandSessionId,
     isAutoModelSelection,
     isAutoThinkingSelection,
@@ -1403,7 +1404,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     );
   }
 
-  const shownExtensionWidgets = visibleExtensionWidgets(extensionWidgets);
+  const { header: extensionHeader, footer: extensionFooter, widgets: shownExtensionWidgets } =
+    visibleExtensionLayout({ header, footer, widgets: extensionWidgets }, isTauriDesktop());
   const aboveEditorWidgets = shownExtensionWidgets.filter((widget) => widget.placement !== "belowEditor");
   const belowEditorWidgets = shownExtensionWidgets.filter((widget) => widget.placement === "belowEditor");
   const hasExtensionStatus = extensionFooter === null && formatExtensionStatusLine(extensionStatuses).length > 0;

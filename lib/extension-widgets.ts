@@ -26,3 +26,21 @@ export function updateExtensionWidgets(
 export function visibleExtensionWidgets(widgets: ExtensionWidgetItem[]): ExtensionWidgetItem[] {
   return widgets.filter((widget) => widget.lines.some((line) => stripAnsi(line).trim().length > 0));
 }
+
+interface ExtensionLayout {
+  header: string[] | null;
+  footer: string[] | null;
+  widgets: ExtensionWidgetItem[];
+}
+
+export function visibleExtensionLayout(layout: ExtensionLayout, desktop: boolean): ExtensionLayout {
+  const widgets = visibleExtensionWidgets(layout.widgets);
+  if (!desktop) return { ...layout, widgets };
+
+  // A null footer lets the desktop composer show its own extension status line.
+  return {
+    header: null,
+    footer: null,
+    widgets: widgets.filter((widget) => widget.key !== "pi-lens"),
+  };
+}
