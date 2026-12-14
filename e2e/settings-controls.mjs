@@ -58,14 +58,33 @@ async function segments(page, group) {
   await group.scrollIntoViewIfNeeded();
   const metrics = await group.evaluate(el=>{
     const outer=el.getBoundingClientRect(), style=getComputedStyle(el);
-    return {radius:parseFloat(style.borderRadius),inset:parseFloat(style.paddingTop),
-      rows:[...el.children].map(child=>{const box=child.getBoundingClientRect(),s=getComputedStyle(child);return {
+    return {radius:parseFloat(style.borderRadius),
+      columns:el.matches('.settings-language-options') ? 3 : el.children.length,
+      cells:[...el.children].map(child=>{const box=child.getBoundingClientRect(),s=getComputedStyle(child);return {
         x:box.x,y:box.y,right:box.right,bottom:box.bottom,topInset:box.top-outer.top,bottomInset:outer.bottom-box.bottom,
         leftInset:box.left-outer.left,rightInset:outer.right-box.right,radius:parseFloat(s.borderRadius),border:parseFloat(s.borderRightWidth)};})};
   });
-  near(metrics.rows[0].leftInset,4,'segment leading inset'); near(metrics.rows.at(-1).rightInset,4,'segment trailing inset');
-  for(const row of metrics.rows){near(row.topInset,4,'segment top inset');near(row.bottomInset,4,'segment bottom inset');near(metrics.radius-row.radius,4,'concentric segment radius');near(row.border,0,'no inner divider');}
-  for(let i=1;i<metrics.rows.length;i++)near(metrics.rows[i].x-metrics.rows[i-1].right,4,'segment gap matches the outer inset and settings row gap');
+  // Languages wrap after three columns. Only complete rows reach the right edge.
+  const {cells,columns} = metrics;
+  assert.ok(cells.length > 0, 'segment group has options');
+  for (let start = 0; start < cells.length; start += columns) {
+    const row = cells.slice(start, start + columns);
+    near(row[0].leftInset,4,'segment leading inset');
+    if (row.length === columns) near(row.at(-1).rightInset,4,'segment trailing inset');
+    for (const [col,cell] of row.entries()) {
+      if (col > 0) near(cell.x-row[col-1].right,4,'segment column gap');
+      if (start === 0) near(cell.topInset,4,'segment top inset');
+      else {
+        const above = cells[start-columns+col];
+        near(cell.y-above.bottom,4,'segment row gap');
+        near(cell.x,above.x,'segment column left edge');
+        near(cell.right,above.right,'segment column right edge');
+      }
+      if (start + columns >= cells.length) near(cell.bottomInset,4,'segment bottom inset');
+      near(metrics.radius-cell.radius,4,'concentric segment radius');
+      near(cell.border,0,'no inner divider');
+    }
+  }
   const selected = group.locator(':scope > [aria-checked="true"], :scope > [aria-pressed="true"], :scope > label:has(input:checked)');
   assert.equal(await selected.count(),1,'one selected segment');
   const fill = await selected.evaluate(el=>getComputedStyle(el).backgroundColor);
