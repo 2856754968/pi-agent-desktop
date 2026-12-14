@@ -29,11 +29,12 @@ function Gallery(){
  {panel==='settings'&&<SettingsPanel cwd={null} sessionId={null} initialSection="general" onClose={()=>setPanel('form')} onSessionReloaded={()=>{}} quoteSelectionEnabled onQuoteSelectionChange={()=>{}} soundEnabled={false} onSoundToggle={()=>{}}/>}
  {panel.startsWith('project-')?<ProjectMenuFixture key={panel} kind={panel.slice(8)}/>:panel==='menus'?<>
   <div style={{height:380}} />
-  <ChatInput isStreaming={false} onSend={()=>{}} onAbort={()=>{}} onToolPresetChange={()=>{}}
+  <ChatInput isStreaming={false} draftKey="menu-fixture" onSend={()=>{throw new Error('Unexpected submit during menu navigation')}}
+   onGetArgumentCompletions={async name=>name==='status'?['alpha','beta'].map(value=>({label:value,value})):[]} onAbort={()=>{}} onToolPresetChange={()=>{}}
    thinkingLevel={thinking} onThinkingLevelChange={setThinking} savedDefaultThinkingLevel={defaultThinking} onSetDefaultThinkingLevel={level=>{setDefaultThinking(level);setThinking(level);}}
    model={{provider:'fixture',modelId:'first'}} modelList={[{id:'first',name:'First model',provider:'fixture'},{id:'second',name:'Second model',provider:'fixture'}]}
    onModelChange={()=>{}} onSetDefaultModel={()=>{}} inputHistory={[{text:'First prompt',images:[]},{text:'Second prompt',images:[]}]}
-   slashCommands={[{name:'help',source:'builtin',description:'First command'},{name:'status',source:'builtin',description:'Second command'},{name:'clear',source:'builtin',description:'Third command'}]}/>
+   slashCommands={[{name:'help',source:'builtin',description:'First command'},{name:'status',source:'extension',description:'Second command'},{name:'clear',source:'builtin',description:'Third command'}]}/>
   <div id="action-samples" style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(200px,1fr))',gap:16,marginTop:20}}>
    {['app-topbar-more-menu','dom-context-menu'].map(kind=><div key={kind} data-menu-sample={kind} className={'native-popover app-menu '+kind} role="menu" style={{position:'static',width:'auto'}}>
     {['First action','Second action'].map(label=><button key={label} type="button" role="menuitem" className={kind==='app-topbar-more-menu'?'app-topbar-more-item':undefined}>{kind==='app-topbar-more-menu'?<><span aria-hidden="true">·</span><span className="app-topbar-more-copy"><span>{label}</span></span></>:label}</button>)}

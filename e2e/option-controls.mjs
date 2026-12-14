@@ -38,6 +38,60 @@ async function assertChoiceGeometry(surface,rows,label){
  }
  return {inset:8,gap:4,radius:5};
 }
+async function menuStyle(menu) {
+ return menu.evaluate(el=>{
+  const s=getComputedStyle(el);
+  const durations=[...el.querySelectorAll('button,[role="option"]')]
+   .flatMap(row=>getComputedStyle(row).transitionDuration.split(',').map(parseFloat));
+  return {
+   layer:Number(s.zIndex),
+   entrance:s.animationName==='none'?0:parseFloat(s.animationDuration),
+   easing:s.animationTimingFunction,
+   highlight:Math.max(0,...durations),
+  };
+ });
+}
+
+async function checkMenuMotion(page,trigger,list,input) {
+ // Override defaults so a hard-coded layer or duration cannot pass by coincidence.
+ const overrides=await page.addStyleTag({content:':root { --z-dropdown:137; --z-menu:2420; --dur-fast:110ms; --ease-native:linear; }'});
+ const failures=[];
+ for(const reducedMotion of ['no-preference','reduce']){
+  await page.emulateMedia({reducedMotion});
+  await page.getByRole('button',{name:'Form controls',exact:true}).click();
+  await trigger.click();
+  await list.waitFor();
+  const select=await menuStyle(list);
+  await page.keyboard.press('Escape');
+  await list.waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'Menus',exact:true}).click();
+  await input.fill('/sta');
+  const commands=page.locator('.app-suggestion-menu');
+  await commands.waitFor({timeout:5000});
+  const command=await menuStyle(commands);
+  await input.fill('/status a');
+  const args=page.locator('.composer-argument-menu');
+  await args.waitFor({timeout:5000});
+  const argument=await menuStyle(args);
+  // Arrow navigation is covered by ChatInput.argument-completion.test.mjs;
+  // keep this browser check focused on motion, layers and Escape/focus behavior.
+  await input.press('Escape');
+  await args.waitFor({state:'hidden'});
+  assert.equal(await input.inputValue(),'/status a');
+  assert.ok(await input.evaluate(el=>el===document.activeElement));
+  await input.fill('');
+  const modal=await page.evaluate(()=>Number(getComputedStyle(document.documentElement).getPropertyValue('--z-modal')));
+  assert.ok(command.layer<modal && modal<select.layer);
+  for(const [name,s] of Object.entries({select,command,argument})){
+   const correctMotion=reducedMotion==='reduce'
+    ? s.entrance<=0.001 && s.highlight<=0.001
+    : s.entrance===0.11 && s.easing==='linear';
+   if(!correctMotion || s.layer!==(name==='select'?2420:137))failures.push({name,reducedMotion,...s});
+  }
+ }
+ await overrides.evaluate(el=>el.remove());
+ assert.deepEqual(failures,[],'Menu motion or layer mismatch: '+JSON.stringify(failures));
+}
 try{
  for(const theme of ['dark','light'])for(const width of [1280,390,320]){
   const page=await browser.newPage({viewport:{width,height:720},hasTouch:width===320,isMobile:width===320,deviceScaleFactor:2,reducedMotion:'reduce'});await page.addInitScript(()=>Object.defineProperty(navigator,'platform',{get:()=>'Linux x86_64'}));/* the vertical Settings navigation is the Windows/Linux layout; macOS draws it as tabs */const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -130,12 +184,13 @@ try{
   const secondHistory=history.getByRole('button',{name:/Second prompt/});
   await secondHistory.click();assert.equal(await input.inputValue(),'Second prompt');
   await history.waitFor({state:'detached'});await input.fill('');
-  await input.fill('/');const commands=page.locator('.app-suggestion-menu .app-menu-items');await commands.waitFor();
+  await input.fill('/');const commands=page.locator('.app-suggestion-menu .app-menu-items').filter({hasText:'First command'});await commands.waitFor();
   const grid=await commands.evaluate(el=>{const s=getComputedStyle(el);return {row:s.rowGap,column:s.columnGap,rows:[...el.children].map(row=>{const r=row.getBoundingClientRect();return {top:r.top,bottom:r.bottom,margin:getComputedStyle(row).marginTop};})};});
   assert.equal(grid.row,'4px');assert.equal(grid.column,'4px');assert.ok(grid.rows.every(row=>row.margin==='0px'));
   if(width===1280)assert.equal(grid.rows[0].top,grid.rows[1].top,'grid columns must stay aligned');
   else await assertRowGaps(commands.locator('button'),'single-column commands');
   await input.press('Escape');await input.fill('');
+  await checkMenuMotion(page,trigger,list,input);
   for(const sample of await page.locator('[data-menu-sample]').all()){
    const kind=await sample.getAttribute('data-menu-sample');
    await assertRowGaps(sample.locator(kind==='worktrees'?'.wt-row > .app-menu-option':'button'),kind);

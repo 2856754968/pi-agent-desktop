@@ -59,6 +59,23 @@ layer when other theme rules need to beat it.
 
 ## Design intent
 
+Keep shared visual rules in one place and feature-specific geometry near the feature.
+Shared tokens and cross-component overrides live in `app/native-theme.css`; local layout
+values stay on their component class. Promote a local value to a token only when multiple
+surfaces share its meaning. Keep focused regressions beside the public UI seam that users
+exercise, and use the existing Playwright option-controls fixture for cross-theme visual
+contracts instead of introducing a parallel screenshot harness.
+
+This adopts dsh-claude-style's token ownership and feature ownership decisions while
+preserving Pi Web's stylesheet boundary: `app/globals.css` and `app/settings.css` remain
+upstream-owned. A literal stacking value is allowed only for ordering inside one local
+component; overlays spanning components use a documented `--z-*` layer. Exceptions such
+as the file operation menu layer stay explicit until a verified stacking relationship
+allows them to use a shared layer.
+
+Document new cross-component style decisions here with the reason, affected surfaces,
+and regression check. Keep interaction redesigns and product features in their own SPECs.
+
 The reasons behind the visual choices. When a merge makes something look wrong, restore it to
 the intent described here.
 
@@ -191,6 +208,30 @@ right and bottom insets equal; the outer radius is the button radius plus that i
 the border width. The card grows upward for multiline drafts while the button stays at the
 bottom. Touch sizing changes the shared `--composer-send-size`, so both radii update together.
 `e2e/composer-geometry.mjs` checks newlines, wrapping, the height limit, and shrinking back.
+
+## SPEC — Menu motion and stacking
+
+**Decision:** menu geometry stays on the shared menu surface; each owning feature controls placement. All floating menus use the common motion tokens and an explicit shared stacking layer. Reduced motion removes both entrance and hover/selection transitions.
+
+The shared menu surface owns motion so an extension's argument suggestions feel like
+the command list that led to them. The composer owns positioning. A portal used by a
+settings select must still clear the dialog.
+
+- **M1.** With normal motion, form selects, slash commands and extension argument
+  suggestions use the same short entrance, with the theme's fast duration and native
+  easing. Changing the active suggestion leaves the list open.
+- **M2.** With reduced motion, these menus appear immediately (at most 1 ms).
+  Menu option highlights change immediately too, including when moving off a row.
+  Keep keyboard focus and the selected state visible.
+- **L1.** Command and argument suggestions share the composer dropdown layer below
+  dialogs. Form select menus use the menu layer above dialogs. Changing the theme's
+  layer values must preserve these relationships.
+- **K1.** In the same composer, ArrowDown selects the next argument. Escape dismisses
+  suggestions and preserves the draft and focus without sending.
+
+Exercise these cases in `node e2e/option-controls.mjs` in light and dark themes at
+1280, 390 and 320 px. Keep platform pickers, conversation layout, submission and
+Pi's compaction policy independent of menu styling.
 
 ## After an upstream merge
 

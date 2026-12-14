@@ -3587,7 +3587,8 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   backdrop-filter: blur(20px) saturate(130%);
 }
 
-.native-popover:not(.animated-native-popover) {
+.native-popover:not(.animated-native-popover),
+.composer-argument-menu {
   transform-origin: bottom center;
   animation: native-popover-in var(--dur-fast) var(--ease-native) both;
 }
@@ -9573,7 +9574,12 @@ html.native-desktop :is(
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .app-menu :is(button, [role="option"]) {
+    transition-duration: 0s;
+  }
+
   .native-popover:not(.animated-native-popover),
+  .composer-argument-menu,
   .native-modal,
   .native-modal-backdrop {
     animation-duration: 0.001ms !important;
@@ -12325,7 +12331,7 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   position: absolute;
   inset-inline: 0;
   bottom: calc(100% + 8px);
-  z-index: 121;
+  z-index: var(--z-dropdown);
   max-height: min(48dvh, 360px);
   overflow-y: auto;
 }
