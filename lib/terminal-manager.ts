@@ -3,6 +3,7 @@ import { execFile } from "child_process";
 import { readFile } from "fs/promises";
 import { homedir } from "os";
 import type { IPty } from "node-pty";
+import { isDesktopServerEnvironment, isDesktopServerVariable, isHostSecretVariable } from "./host-env.ts";
 import { samePath } from "./paths";
 import { resolveTerminalShell } from "./terminal-settings";
 import type { DebugServerGlobal } from "./debug-types";
@@ -84,10 +85,14 @@ export function shellEnvironment(
   platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
   const env: Record<string, string> = {};
+  // A web server's environment is the user's own shell, so the terminal keeps it;
+  // the desktop app's server variables were set by the app, not the user.
+  const desktop = isDesktopServerEnvironment(processEnv, platform);
   for (const [key, value] of Object.entries(processEnv)) {
-    // The browser login password guards this server, not the shells it starts.
-    const comparableKey = platform === "win32" ? key.toUpperCase() : key;
-    if (value !== undefined && comparableKey !== "PI_WEB_PASSWORD") env[key] = value;
+    // The login password and the desktop token guard this server, not the shells it starts.
+    if (value === undefined || isHostSecretVariable(key, platform)) continue;
+    if (desktop && isDesktopServerVariable(key, platform)) continue;
+    env[key] = value;
   }
   env.TERM = "xterm-256color";
   env.COLORTERM = "truecolor";

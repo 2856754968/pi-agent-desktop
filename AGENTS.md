@@ -69,6 +69,15 @@ Avoid unnecessary secondary labels and descriptions. Let the layout do the expla
 
 Fix a bug at its cause, reasoning from first principles and established best practice. Do not patch over the symptom.
 
+## Finding code
+
+Paths say what most files are: a route is `app/api/<url path>/route.ts`, server modules are in `lib/`, React in `components/` and `hooks/`, and most files open with a comment naming what they own. To find the doc for a file, search Topic Notes below for its path or glob. Files whose role the name does not give:
+
+- `lib/app-model-runtime.ts`: `createAppModelRuntime()`, every ModelRuntime in the app, without the providers it must not offer (Google AI Ultra).
+- `lib/pi-types.ts`: local structural types for pi SDK objects.
+- `lib/workspace-state.ts`: session / cwd / file-tab restore for desktop cold starts.
+- `components/TerminalHost.tsx`: moves a terminal's DOM node between the right panel and the dock without remounting.
+
 ---
 
 ## Topic Notes

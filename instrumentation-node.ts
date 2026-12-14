@@ -6,12 +6,16 @@ import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
 import { exitWithLauncher, ignoreClosedOutput } from "@/lib/server-process";
 import { recordErrorValue, recordUsage } from "@/lib/telemetry/store";
 import { startTelemetryUploader, stopTelemetryForShutdown } from "@/lib/telemetry/uploader";
+import { takeDesktopApiToken } from "@/lib/desktop-server-token";
 
 export function registerNodeInstrumentation(): void {
   // Before anything else: a dead stdout or stderr must not become an
   // uncaughtException loop, and a server whose launcher is gone shuts down.
   ignoreClosedOutput();
   exitWithLauncher();
+  // Before anything can spawn: the desktop token moves from process.env into
+  // memory, so no subprocess (an extension's included) inherits it.
+  takeDesktopApiToken();
 
   // Before any session can run a codemode script (lib/codemode-workers.ts).
   applyCodemodeWorkerDefault();

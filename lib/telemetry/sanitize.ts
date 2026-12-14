@@ -6,6 +6,7 @@
  * must never leave it. When in doubt a token is replaced, not kept.
  */
 
+import { isIP } from "node:net";
 import { shortenText } from "../text-cut";
 
 export const MAX_ERROR_MESSAGE_LENGTH = 500;
@@ -22,6 +23,18 @@ export interface SanitizeContext {
 
 const SECRET_PATTERNS: RegExp[] = [
   /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi,
+  // An Authorization header with its scheme: the credential after "Basic" or
+  // "Token" is the secret, not the scheme word.
+  /\b(?:proxy-)?authorization\b\s*[:=]\s*["']?(?:Basic|Bearer|Token|Digest|Negotiate)\s+[^\s"',;]+/gi,
+  // A bare Basic credential (base64 of user:password); it must look encoded
+  // (a digit, +, / or =) so "Basic setup" stays readable.
+  /\bBasic\s+(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{8,}={0,2}/g,
+  // Provider keys too short for the long-run rule below.
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
+  /\bhf_[A-Za-z0-9]{20,}/g,
+  /\bgsk_[A-Za-z0-9]{20,}/g,
+  /\bxai-[A-Za-z0-9]{20,}/g,
+  /\bglpat-[A-Za-z0-9_-]{20,}/g,
   /\b(?:sk|pk|rk|ak)[-_][A-Za-z0-9_-]{8,}/g,
   /\bgh[pousr]_[A-Za-z0-9]{16,}/g,
   /\bgithub_pat_[A-Za-z0-9_]{16,}/g,
@@ -38,6 +51,8 @@ const SECRET_PATTERNS: RegExp[] = [
 const EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const URL_PATTERN = /\b(?:https?|wss?|file):\/\/[^\s"'`<>()\]]+/gi;
 // An absolute POSIX path (at least two segments) or a Windows drive path.
+// A Windows UNC path: \\server\share\... (the server and share are the user's).
+const UNC_PATH_PATTERN = /\\\\[^\s"'`<>()\[\]{}:,;*?|\\/]+\\[^\s"'`<>()\[\]{}:,;*?|]*/g;
 const PATH_PATTERN = /(?:\b[A-Za-z]:[\\/]|(^|[^\w.~-])\/)(?:[^\s"'`<>()\[\]{}:,;*?|]+[\\/])+[^\s"'`<>()\[\]{}:,;*?|]*/g;
 // A bare file name of the user's (a document, data, an image, a key): code files
 // stay, since they name where in the app something failed.
@@ -76,6 +91,18 @@ export function scrubPath(path: string, context: SanitizeContext): string {
 }
 
 /** A URL without its query, fragment, credentials or (for local files) its path. */
+// Names that only mean something on the user's own network: a tailnet machine,
+// a router, a company's internal zone. A public provider's host stays, since
+// "which service failed" is what makes a report useful.
+const PRIVATE_HOST_SUFFIXES = [".local", ".lan", ".home", ".internal", ".intranet", ".corp", ".localdomain", ".home.arpa", ".ts.net", ".localhost"];
+
+function isPrivateHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (isIP(host)) return true;
+  if (!host.includes(".")) return true;
+  return PRIVATE_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+}
+
 function scrubUrl(url: string, context: SanitizeContext, keepOrigin: boolean): string {
   if (/^file:/i.test(url)) {
     let path = url.replace(/^file:\/\//i, "");
@@ -93,7 +120,8 @@ function scrubUrl(url: string, context: SanitizeContext, keepOrigin: boolean): s
   // only where in the bundle it failed matters.
   if (!keepOrigin) return path || "/";
   const pathPart = path === "<path>" ? "/<path>" : path ? `/${path.replace(/^\/+/, "")}` : "";
-  return `${parsed.protocol}//${parsed.host}${pathPart}`;
+  const host = isPrivateHost(parsed.hostname) ? "<host>" : parsed.host;
+  return `${parsed.protocol}//${host}${pathPart}`;
 }
 
 export function sanitizeText(value: string, context: SanitizeContext, options: { keepUrlOrigin?: boolean } = {}): string {
@@ -116,6 +144,7 @@ export function sanitizeText(value: string, context: SanitizeContext, options: {
     const pattern = new RegExp(`${literal}(?:[\\\\/][^\\s"'\`<>()\\[\\]{}:,;*?|]*)?`, "gi");
     text = text.replace(pattern, (path) => hold(scrubPath(path, context)));
   }
+  text = text.replace(UNC_PATH_PATTERN, (path) => hold(scrubPath(path, context)));
   text = text.replace(PATH_PATTERN, (path, prefix = "") => prefix + hold(scrubPath(path.slice(prefix.length), context)));
   text = text.replace(/~[\\/][^\s"'`<>()\[\]{}:,;]*/g, () => hold("<path>"));
   text = text.replace(HOME_FALLBACK_PATTERN, () => hold("<path>"));

@@ -39,13 +39,12 @@ import {
 } from "@/lib/bounded-form-data";
 import { isDesktopApiRequestAllowed } from "@/lib/desktop-api-auth";
 import { filePathFromApiSegments, isWindowsAbsolutePath, samePath } from "@/lib/paths";
-import { hasParentDirectorySegment } from "@/lib/path-security";
+import { hasParentDirectorySegment, hasWindowsStreamSegment } from "@/lib/path-security";
 import { registerFileWatch } from "@/lib/file-watch-registry";
 import { FILE_WATCH_HEARTBEAT_MS } from "@/lib/file-version";
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
 import { contentDisposition } from "@/lib/content-disposition";
 import { frameAncestorsDirective } from "@/lib/frame-ancestors";
-import { EXT_TO_LANGUAGE } from "@/lib/file-languages";
 import { errorMessage } from "@/lib/errors";
 import { createDirectory, deleteEntry, FileManageError, moveEntry, resolveManagedDirectory } from "@/lib/file-manage";
 import { MAX_TEXT_EDIT_REQUEST_BYTES } from "@/lib/text-edit";
@@ -108,16 +107,6 @@ const SERVE_EXT_TO_MIME: Record<string, string> = {
   svg: "image/svg+xml",
   wasm: "application/wasm",
 };
-
-function getLanguage(filePath: string): string {
-  const base = path.basename(filePath).toLowerCase();
-  // Special full-name matches
-  if (base === "dockerfile" || base.startsWith("dockerfile.")) return "dockerfile";
-  if (base === ".env" || base.startsWith(".env.")) return "bash";
-  if (base === "makefile" || base === "gnumakefile") return "makefile";
-  const ext = base.split(".").pop() ?? "";
-  return EXT_TO_LANGUAGE[ext] ?? "text";
-}
 
 function parseFileRequestType(value: string): FileRequestType | null {
   return FILE_REQUEST_TYPE_SET.has(value) ? (value as FileRequestType) : null;
@@ -530,19 +519,6 @@ function createFileBodyStream(filePath: string, range?: { start: number; end: nu
   });
 }
 
-function encodeHeaderValue(value: string): string {
-  return encodeURIComponent(value).replace(/[!'()*]/g, (ch) =>
-    `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
-  );
-}
-
-function getContentDisposition(filePath: string, asDownload = false): string {
-  const disposition = asDownload ? "attachment" : "inline";
-  const fileName = path.basename(filePath);
-  const fallback = fileName.replace(/[^\x20-\x7E]|["\\;\r\n]/g, "_") || "download";
-  return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encodeHeaderValue(fileName)}`;
-}
-
 function getServeMime(filePath: string): string {
   // SERVE_EXT_TO_MIME is what lets an HTML preview render and load its own
   // stylesheets; a merge once dropped it and every HTML file came back as
@@ -706,8 +682,9 @@ export async function GET(
     // target, outside the roots. URL parsing already drops real `..` segments;
     // only an encoded slash inside a segment still carries one here. The
     // existing-path check refuses them too, but a file referenced by the
-    // session skips that check.
-    if (hasParentDirectorySegment(filePath)) {
+    // session skips that check. An NTFS stream suffix (`auth.json::$DATA`)
+    // opens the file while the credential check compares a different string.
+    if (hasParentDirectorySegment(filePath) || hasWindowsStreamSegment(filePath)) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
     const requestedType = request.nextUrl.searchParams.get("type");
@@ -781,13 +758,12 @@ export async function GET(
         return NextResponse.json({ error: "Invalid text preview offset" }, { status: 400 });
       }
       const chunk = readTextPreviewChunk(filePath, stat.size, offset);
-      const language = getLanguage(filePath);
       // Editing goes through the explorer's write checks: a file only a
       // session referenced, a link, or one inside .git is shown but not edited.
       if (chunk.edit?.editable && !isEditableFile(filePath, allowedRoots)) {
         chunk.edit = { editable: false, reason: "access" };
       }
-      return NextResponse.json({ ...chunk, language, size: stat.size, mtime: stat.mtime.toISOString() });
+      return NextResponse.json({ ...chunk, size: stat.size, mtime: stat.mtime.toISOString() });
     }
 
     if (type === "download") {
@@ -820,7 +796,6 @@ export async function GET(
         size: stat.size,
         // The watch's `change` events carry the same pair (lib/file-version.ts).
         mtime: stat.mtime.toISOString(),
-        language: getLanguage(filePath),
         mime: imageMime || audioMime || videoMime || documentMime || "text/plain",
         previewKind: documentPreviewKind(filePath),
       });

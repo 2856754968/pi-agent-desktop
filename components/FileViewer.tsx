@@ -7,7 +7,7 @@ import {
 } from "react-syntax-highlighter";
 import { SyntaxHighlighter } from "@/lib/syntax-highlighting";
 import { usePrismLanguage } from "@/hooks/usePrismLanguages";
-import { prismLanguageName } from "@/lib/prism-languages";
+import { fileLanguage, prismLanguageName } from "@/lib/prism-languages";
 import { calmCodeTheme } from "@/lib/code-theme";
 import ReactMarkdown from "react-markdown";
 import {
@@ -84,7 +84,6 @@ import { editableText } from "@/lib/text-editor";
 
 interface FileData {
   content: string;
-  language: string;
   size: number;
   nextOffset: number;
   truncated: boolean;
@@ -1797,9 +1796,10 @@ function TextFileViewer({
     }
   }, [requestedInitialDisplayMode, hasGitDiff, updateDisplayMode]);
 
+  const language = data ? fileLanguage(filePath) : "text";
   const frontmatter = useMemo(
-    () => (data?.language === "markdown" ? splitMarkdownMetadata(data.content) : null),
-    [data],
+    () => (data && language === "markdown" ? splitMarkdownMetadata(data.content) : null),
+    [data, language],
   );
 
   const markdownPreview = useMemo(
@@ -1809,7 +1809,6 @@ function TextFileViewer({
 
   const viewerContent = data?.content ?? "";
   const sourceLines = useMemo(() => viewerContent.split("\n"), [viewerContent]);
-  const language = data?.language ?? "text";
   const isBinary = data?.binary === true;
   // Plain text needs no Prism language; any other file loads its own once.
   const prismReady = usePrismLanguage(language, Boolean(data) && !isBinary && language !== "text");
