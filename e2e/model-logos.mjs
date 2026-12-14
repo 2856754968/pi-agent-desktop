@@ -36,8 +36,10 @@ try {
     await trigger.click();
     const list = page.getByRole("listbox");
     await list.waitFor();
+    // The accessible name also includes the model description.
+    const modelRow = name => list.getByRole("option").filter({ has: page.getByText(name, { exact: true }) });
     for (const [name, symbol] of [["Claude Sonnet", "anthropic"], ["GPT 5.4", "openai"], ["Gemini 3 Pro", "google"], ["DeepSeek V4", "deepseek"], ["Qwen 3.5", "qwen"], ["Kimi K2.5", "kimi"], ["GLM 5", "zhipu"], ["MiniMax M2.5", "minimax"], ["Grok 4", "xai"]]) {
-      const option = list.getByRole("option", { name, exact: true });
+      const option = modelRow(name);
       assert.equal(await option.locator("use").getAttribute("href"), "/provider-icons.svg#" + symbol);
       assert.match(sprite.toString(), new RegExp('id="' + symbol + '"'));
       const icon = await option.locator("svg").evaluate(el => {
@@ -49,16 +51,24 @@ try {
     const rect = await list.boundingBox();
     assert.ok(rect.x >= 0 && rect.x + rect.width <= width + 1, "menu fits viewport");
     await page.screenshot({ path: out + "/" + theme + "-" + width + ".png" });
-    await list.getByRole("option", { name: "GPT 5.4", exact: true }).click();
+    await modelRow("GPT 5.4").click();
     assert.equal(await trigger.locator("use").getAttribute("href"), "/provider-icons.svg#openai");
+    // Match the chat composer, where the menu must grow above the trigger.
+    await page.locator("main").evaluate(el => {
+      Object.assign(el.style, { position: "fixed", inset: "auto 0 0" });
+    });
     await trigger.click();
+    await list.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+    const menu = await list.boundingBox();
+    const button = await trigger.boundingBox();
+    assert.ok(menu.y >= 0 && menu.y + menu.height <= button.y, "menu fits above the composer");
     const filter = page.getByRole("textbox");
     await filter.fill("deepseek");
     assert.equal(await list.getByRole("option").count(), 1);
-    await list.getByRole("option", { name: "DeepSeek V4", exact: true }).click();
+    await modelRow("DeepSeek V4").click();
     assert.equal(await trigger.locator("use").getAttribute("href"), "/provider-icons.svg#deepseek");
     await trigger.click();
-    assert.equal(await list.getByRole("option", { name: "Custom model", exact: true }).locator('span[aria-hidden="true"]').innerText(), "MR");
+    assert.equal(await modelRow("Custom model").locator('span[aria-hidden="true"]').innerText(), "MR");
     await page.keyboard.press("Escape");
     assert.equal(await list.count(), 0);
     assert.deepEqual(errors, []); assert.deepEqual(external, []);

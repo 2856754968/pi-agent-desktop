@@ -256,8 +256,9 @@ export function ModelSelector({
         const spaceBelow = viewportTop + viewportHeight - anchorRect.bottom - 6 - 8;
         const openAbove = placement === "up" || spaceAbove > spaceBelow;
         const maxHeight = Math.max(120, Math.min(openAbove ? spaceAbove : spaceBelow, viewportHeight * 0.6));
+        // Keep placement independent of the native-popover animation's transform.
         const verticalPosition: CSSProperties = openAbove
-          ? { top: aboveEnd, transform: "translateY(-100%)" }
+          ? { top: aboveEnd, translate: "0 -100%" }
           : { top: anchorRect.bottom + 6 };
         const horizontalPosition: CSSProperties = isMobile
           ? { left: viewportLeft + 8, width: Math.max(0, viewportWidth - 16) }
