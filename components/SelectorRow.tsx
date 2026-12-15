@@ -27,12 +27,16 @@ export interface SelectorRowStar {
  * every other row that saves it as the default through its own action.
  */
 export function SelectorRow({
+  optionId,
+  highlighted,
   active,
   onSelect,
   star,
   gutter = Boolean(star),
   children,
 }: {
+  optionId?: string;
+  highlighted?: boolean;
   active: boolean;
   onSelect: () => void;
   star?: SelectorRowStar;
@@ -48,13 +52,14 @@ export function SelectorRow({
       data-selected={active || undefined}
       style={{
         position: "relative",
-        background: active ? "var(--bg-selected)" : "transparent",
+        background: highlighted ? "var(--bg-hover)" : active ? "var(--bg-selected)" : "transparent",
         transition: "background var(--dur-fast) var(--ease-native)",
       }}
     >
       <button
         type="button"
         role="option"
+        id={optionId}
         aria-selected={active}
         onClick={onSelect}
         style={{

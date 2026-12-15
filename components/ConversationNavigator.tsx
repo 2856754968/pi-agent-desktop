@@ -36,22 +36,32 @@ export function ConversationNavigator({ turns, scrollContainerRef, contentRef, e
     const content = contentRef.current;
     let visible = false;
 
+    let frame = 0;
     const updateActive = () => {
+      frame = 0;
       if (!visible || !container) return;
-      const containerTop = container.getBoundingClientRect().top;
-      const anchors = Array.from(container.querySelectorAll<HTMLElement>("[data-conversation-turn]"));
-      if (anchors.length === 0) return;
-      let closest = Number(anchors[0].dataset.conversationTurn ?? 0);
-      let closestDistance = Number.POSITIVE_INFINITY;
-      for (const anchor of anchors) {
-        const index = Number(anchor.dataset.conversationTurn);
-        const distance = Math.abs(anchor.getBoundingClientRect().top - containerTop - 28);
-        if (distance < closestDistance) {
-          closest = index;
-          closestDistance = distance;
+      // Re-query once per frame: paging can replace rows without changing the
+      // turn count. DOM order is transcript order, so only measure a search path.
+      const anchors = container.querySelectorAll<HTMLElement>("[data-conversation-turn]");
+      if (!anchors.length) return;
+      const target = container.getBoundingClientRect().top + 28;
+      let closest = 0;
+      let distance = Infinity;
+      let low = 0, high = anchors.length - 1;
+      while (low <= high) {
+        const mid = (low + high) >>> 1;
+        const delta = anchors[mid].getBoundingClientRect().top - target;
+        if (Math.abs(delta) < distance || (Math.abs(delta) === distance && mid < closest)) {
+          closest = mid;
+          distance = Math.abs(delta);
         }
+        if (delta < 0) low = mid + 1;
+        else high = mid - 1;
       }
-      setActiveIndex(closest);
+      setActiveIndex(Number(anchors[closest].dataset.conversationTurn ?? 0));
+    };
+    const scheduleActive = () => {
+      if (visible && !frame) frame = requestAnimationFrame(updateActive);
     };
 
     const updateLayout = () => {
@@ -62,7 +72,7 @@ export function ConversationNavigator({ turns, scrollContainerRef, contentRef, e
       visible = Boolean(enabled && turns.length >= 2 && area && text
         && area.width >= 1024 && text.left - area.left >= 64);
       setHasSpace(visible);
-      if (visible) updateActive();
+      if (visible) scheduleActive();
       else {
         setPreviewIndex(null);
         setIsHovering(false);
@@ -71,12 +81,13 @@ export function ConversationNavigator({ turns, scrollContainerRef, contentRef, e
     };
     updateLayout();
     if (!enabled || !container || !content || turns.length < 2) return;
-    container.addEventListener("scroll", updateActive, { passive: true });
+    container.addEventListener("scroll", scheduleActive, { passive: true });
     const observer = new ResizeObserver(updateLayout);
     observer.observe(container);
     observer.observe(content);
     return () => {
-      container.removeEventListener("scroll", updateActive);
+      container.removeEventListener("scroll", scheduleActive);
+      cancelAnimationFrame(frame);
       observer.disconnect();
     };
   }, [enabled, contentRef, scrollContainerRef, turns.length]);
@@ -90,18 +101,24 @@ export function ConversationNavigator({ turns, scrollContainerRef, contentRef, e
   }, [onSelect, turns.length]);
 
   const preview = previewIndex == null ? null : turns[previewIndex];
-  const navigatorHeight = turns.length * 2 + (turns.length - 1) * 8;
-  const tickPositions = useMemo(() => turns.map((turn, index) => ({
-    ...turn,
-    top: 1 + index * 10,
-  })), [turns]);
+  // Keep the short-chat rhythm, but don't let long histories grow the track
+  // past the viewport. Only the markings are sampled, never the pointer targets.
+  const last = turns.length - 1;
+  const tickPositions = useMemo(() => {
+    const intervals = Math.min(60, last);
+    const ticks = new Set<number>();
+    for (let i = 0; i <= intervals; i++) ticks.add(Math.round(i * last / (intervals || 1)));
+    if (activeIndex <= last) ticks.add(activeIndex);
+    if (previewIndex !== null && previewIndex <= last) ticks.add(previewIndex);
+    return Array.from(ticks);
+  }, [last, activeIndex, previewIndex]);
 
   if (!enabled || !hasSpace || turns.length < 2) return null;
 
   return (
     <div
       className={`conversation-navigator${isHovering ? " is-hovering" : ""}`}
-      style={{ height: navigatorHeight }}
+      style={{ height: Math.min(60, last) * 10 + 2, maxHeight: "70%" }}
       onPointerEnter={() => setIsHovering(true)}
       onPointerLeave={() => {
         setIsHovering(false);
@@ -168,13 +185,13 @@ export function ConversationNavigator({ turns, scrollContainerRef, contentRef, e
         }}
         onPointerCancel={() => { draggingRef.current = false; }}
       >
-        {tickPositions.map((turn, index) => {
+        {tickPositions.map((index) => {
           const previewDistance = previewIndex == null ? null : Math.abs(index - previewIndex);
           return (
             <span
-              key={turn.index}
-              className={`conversation-navigator-tick${previewDistance === 1 ? " is-near-preview-1" : ""}${previewDistance === 2 ? " is-near-preview-2" : ""}${index === previewIndex ? " is-preview" : ""}${turn.index === activeIndex ? " is-active" : ""}`}
-              style={{ top: turn.top }}
+              key={index}
+              className={`conversation-navigator-tick${previewDistance === 1 ? " is-near-preview-1" : ""}${previewDistance === 2 ? " is-near-preview-2" : ""}${index === previewIndex ? " is-preview" : ""}${index === activeIndex ? " is-active" : ""}`}
+              style={{ top: `calc(1px + (100% - 2px) * ${index / last})` }}
             />
           );
         })}

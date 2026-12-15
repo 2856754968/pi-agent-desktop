@@ -116,6 +116,23 @@ function teardown(state) {
   mock.timers.reset();
 }
 
+test("a file tool's phase keeps only its basename, including after progress", async () => {
+  const state = await setup();
+  try {
+    await state.emit({ type: "connected", sessionId: "s1", isStreaming: true });
+    for (const path of ["D:\\private\\file.ts", "/private/file.ts"]) {
+      const call = { toolCallId: path[0], toolName: "edit" };
+      await state.emit({ type: "tool_execution_start", ...call, args: { path } });
+      assert.equal(state.phase().tools.at(-1).fileName, "file.ts");
+      await state.emit({ type: "tool_execution_update", ...call, partialResult: {} });
+      assert.equal(state.phase().tools.at(-1).fileName, "file.ts");
+      assert.ok(!JSON.stringify(state.phase()).includes("private"));
+    }
+  } finally {
+    teardown(state);
+  }
+});
+
 test("an extension's session end hands the session back and never reconnects", async () => {
   const ended = [];
   const state = await setup({ onSessionEnded: (id) => ended.push(id) });

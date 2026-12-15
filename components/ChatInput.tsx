@@ -1129,6 +1129,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const argumentCompletionItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const isComposingRef = useRef(false);
+  const [composing, setComposing] = useState(false);
   const lastCompositionEndAtRef = useRef(0);
   const slashCommandsRequestedRef = useRef(false);
   const slashMenuRef = useRef<HTMLDivElement>(null);
@@ -3399,10 +3400,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             onKeyDown={handleKeyDown}
             onCompositionStart={() => {
               isComposingRef.current = true;
+              setComposing(true);
               invalidateArgumentCompletion();
             }}
             onCompositionEnd={(e) => {
               isComposingRef.current = false;
+              setComposing(false);
               setArgumentCaretRevision((revision) => revision + 1);
               lastCompositionEndAtRef.current = Date.now();
               const el = e.currentTarget;
@@ -3412,7 +3415,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
             onInput={handleInput}
             onPaste={handlePaste}
             placeholder={
-              isStreaming && (onSteer || onFollowUp)
+              composing ? "" : isStreaming && (onSteer || onFollowUp)
                 ? t("chat.queuePlaceholder")
                 : isStreaming ? t("chat.agentPlaceholder")
                 : isNarrow

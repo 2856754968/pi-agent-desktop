@@ -27,6 +27,10 @@ export function phaseLabel(phase: AgentPhase, t: Translate, isCompacting?: boole
   if (isCompacting) return queuedCount > 0 ? t("chat.compactingQueued", { count: queuedCount }) : t("chat.compacting");
   if (phase?.kind === "running_tools") {
     const latest = phase.tools[phase.tools.length - 1];
+    if (phase.tools.length === 1 && latest?.fileName && ["read", "edit", "write"].includes(latest.name)) {
+      const action = t("chat.tool." + latest.name, { file: latest.fileName });
+      return latest.progress ? action + " " + latest.progress : action;
+    }
     if (latest?.progress) {
       return `${t("chat.runningNamedTool", { name: latest.name })} ${latest.progress}`;
     }

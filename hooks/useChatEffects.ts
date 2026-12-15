@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { APP_PREF_KEYS, getPref, setPref } from "@/lib/app-prefs";
 
 const choices = {
+  sidebarPeek: ["off", "on"],
   caretMotion: ["on", "off"],
   streamReveal: ["on", "off"],
   thinkingSteps: ["off", "on"],

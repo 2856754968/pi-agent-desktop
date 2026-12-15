@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { ConversationNavigator } from "../components/ConversationNavigator";
 import { I18nProvider } from "../hooks/useI18n";
 
-const turns = Array.from({ length: 12 }, (_, index) => ({ index, question: `Question ${index + 1}`, answer: "Example answer" }));
+const turns = Array.from({ length: 200 }, (_, index) => ({ index, question: `Question ${index + 1}`, answer: "Example answer" }));
 
 function Fixture() {
   const scrollRef = useRef<HTMLDivElement>(null);

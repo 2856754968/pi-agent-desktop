@@ -47,6 +47,26 @@ try {
       for (const [name, value] of Object.entries(values)) window.navigatorFixture[name](value);
     }, values);
     await visible();
+    const rail = await navigator.boundingBox();
+    assert.ok(rail.y >= 0 && rail.y + rail.height <= 900, "all 200 turns fit in the viewport");
+    const reads = await page.evaluate(async () => {
+      const scroller = document.querySelector(".chat-scroll-container");
+      const rows = [...scroller.querySelectorAll("[data-conversation-turn]")];
+      const top = rows[6].getBoundingClientRect().top - scroller.getBoundingClientRect().top - 28;
+      let count = 0;
+      for (const row of rows) {
+        const rect = row.getBoundingClientRect.bind(row);
+        row.getBoundingClientRect = () => { count++; return rect(); };
+      }
+      scroller.scrollTop += top;
+      for (let i = 0; i < 30; i++) scroller.dispatchEvent(new Event("scroll"));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      for (const row of rows) delete row.getBoundingClientRect;
+      return count;
+    });
+    assert.ok(reads > 0 && reads < 12, "coalesce stream scroll and avoid full scans: " + reads);
+    assert.equal(await navigator.getAttribute("aria-valuenow"), "7");
+    await page.locator(".chat-scroll-container").evaluate(el => el.scrollTop = 0);
     await page.getByRole("button", { name: "Toggle workspace" }).click(); await hidden();
     await page.getByRole("button", { name: "Toggle workspace" }).click(); await visible();
     // A large overall window must not keep the navigator on a narrowed chat pane.

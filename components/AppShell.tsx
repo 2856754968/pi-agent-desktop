@@ -43,6 +43,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { useFonts } from "@/hooks/useFonts";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { useSidebarPeek } from "@/hooks/useSidebarPeek";
 import { useMenuNavigation } from "@/hooks/useMenuNavigation";
 import { APP_PREF_KEYS, getPref, getPrefBool, getPrefJson, setPref } from "@/lib/app-prefs";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
@@ -340,6 +341,7 @@ export function AppShell() {
   useEffect(() => { if (settingsSection) trackUsage(`settings.${settingsSection}`); }, [settingsSection]);
   useEffect(() => { if (rightPanelOpen) trackUsage("panel.right"); }, [rightPanelOpen]);
   const rightPanelFullWidth = rightPanelOpen && rightPanelExpanded && !isMobile;
+  const peek = useSidebarPeek(!sidebarOpen && !isMobile && !rightPanelFullWidth && !settingsSection && !shortcutHelpOpen);
   useEffect(() => {
     const preload = () => {
       // A failed speculative load must not make the on-demand loader's state
@@ -2333,8 +2335,8 @@ export function AppShell() {
       <button
         className="sidebar-chrome-button"
         onClick={handleSidebarToggle}
-        title={translate("sidebar.hide")}
-        aria-label={translate("sidebar.hide")}
+        title={translate(peek.visible ? "sidebar.show" : "sidebar.hide")}
+        aria-label={translate(peek.visible ? "sidebar.show" : "sidebar.hide")}
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="3" x2="9" y2="21" />
@@ -2596,14 +2598,16 @@ export function AppShell() {
       />
 
       {/* Left sidebar */}
+      {peek.enabled && !peek.visible && <div className="sidebar-peek-edge" aria-hidden="true" {...peek.hover} />}
       <div
         ref={sidebarResizer.panelRef}
         id="session-sidebar"
-        className={`app-sidebar sidebar-container${sidebarOpen ? " sidebar-open" : " sidebar-closed"}${mobileSidebarReady ? "" : " sidebar-mobile-pending"}${sidebarResizer.isResizing ? " sidebar-resizing" : ""}`}
+        {...peek.hover}
+        className={`app-sidebar sidebar-container${sidebarOpen ? " sidebar-open" : peek.visible ? " sidebar-peek" : " sidebar-closed"}${mobileSidebarReady ? "" : " sidebar-mobile-pending"}${sidebarResizer.isResizing ? " sidebar-resizing" : ""}`}
         // A closed sidebar is only slid off-canvas (phone) or squeezed to 0px
         // (desktop): without inert its rows stay in the Tab order and are read
         // out by screen readers. A phone also hides it while mobile-pending.
-        inert={rightPanelFullWidth || !sidebarOpen || (isMobile && !mobileSidebarReady)}
+        inert={rightPanelFullWidth || (!sidebarOpen && !peek.visible) || (isMobile && !mobileSidebarReady)}
         style={{
           "--sidebar-width": `${sidebarResizer.width}px`,
           background: "var(--bg-panel)",
@@ -2647,6 +2651,7 @@ export function AppShell() {
             <button
               className="native-icon-button"
               onClick={handleSidebarToggle}
+              {...peek.hover}
               title={translate("sidebar.show")}
               aria-label={translate("sidebar.show")}
               // Size, hover colour and background come from .native-icon-button, which

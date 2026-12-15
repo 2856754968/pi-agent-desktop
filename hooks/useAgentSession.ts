@@ -195,7 +195,7 @@ type NoticeAction =
 export type AgentPhase =
   | { kind: "waiting_model" }
   | { kind: "running_command" }
-  | { kind: "running_tools"; tools: { id: string; name: string; progress?: string; runningSubagents?: number }[] }
+  | { kind: "running_tools"; tools: { id: string; name: string; fileName?: string; progress?: string; runningSubagents?: number }[] }
   | null;
 
 export interface CompactResultInfo {
@@ -2223,7 +2223,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const name = event.toolName as string;
         setAgentPhase((prev) => {
           const tools = prev?.kind === "running_tools" ? [...prev.tools] : [];
-          if (!tools.some((t) => t.id === id)) tools.push({ id, name });
+          if (!tools.some((t) => t.id === id)) {
+            const args = event.args;
+            const path = args && typeof args === "object" && "path" in args ? args.path : undefined;
+            const fileName = typeof path === "string" && ["read", "edit", "write"].includes(name)
+              ? path.split(/[\\/]/).pop() : undefined;
+            tools.push(fileName ? { id, name, fileName } : { id, name });
+          }
           return { kind: "running_tools", tools };
         });
         break;
@@ -2259,6 +2265,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           const updated = {
             id,
             name: name || existing?.name || "tool",
+            fileName: existing?.fileName,
             progress: progress ?? existing?.progress,
             runningSubagents: name === "subagent"
               ? getRunningPiSubagents(event.partialResult) ?? existing?.runningSubagents

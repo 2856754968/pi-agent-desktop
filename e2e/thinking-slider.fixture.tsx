@@ -11,7 +11,7 @@ function Fixture() {
     <div className="app-menu native-popover" style={{ position: "relative" }}>
       <ThinkingLevelSlider key={levels.join()} label="思考强度" faster="更快响应" deeper="更深入思考"
         steps={levels.map(value => ({ value, label: value, description: "当前思考等级：" + value }))}
-        value={value} onChange={next => { setValue(next); setCommits(count => count + 1); }} />
+        value={value} onChange={next => { if (!location.hash) setValue(next); setCommits(count => count + 1); }} />
     </div>
     <output data-commits={commits}>{value}</output>
     <button onClick={() => { setRestricted(true); setValue("low"); }}>Restricted</button>

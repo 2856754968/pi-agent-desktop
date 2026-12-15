@@ -27,6 +27,27 @@ try {
     await page.locator("#context .context-usage-pie").waitFor();
     await page.getByRole("switch", { name: "显示上下文百分比", exact: true }).click();
     assert.equal(await page.locator("#context .context-usage-percent").textContent(), "72%");
+    const peek = page.getByRole("switch", { name: "悬停展开侧栏", exact: true });
+    assert.equal(await peek.count(), 1, "desktop sidebar hover preference");
+    assert.equal(await peek.getAttribute("aria-checked"), "false");
+    await peek.click();
+    assert.equal(await peek.getAttribute("aria-checked"), "true");
+    if (width === 1280) {
+      const panel = page.locator(".sidebar-peek");
+      const before = await page.locator("main").boundingBox();
+      await page.mouse.move(2, 170);
+      await panel.waitFor({ timeout: 3000 });
+      assert.deepEqual(await page.locator("main").boundingBox(), before);
+      await page.mouse.move(80, 180);
+      await page.mouse.move(820, 180);
+      await panel.waitFor({ state: "detached", timeout: 3000 });
+      await page.mouse.move(2, 170);
+      await panel.getByText("Pin sidebar").click({ timeout: 3000 });
+      await page.mouse.move(820, 180);
+      await page.getByText("Unpin sidebar").click({ timeout: 3000 });
+    } else {
+      assert.equal(await page.locator(".sidebar-peek-edge").count(), 0);
+    }
     assert.equal(await page.locator("#unknown-context .context-usage-percent").textContent(), "—");
     const preview = page.getByRole("img", { name: "上下文占用预览，25%、65% 和 95%" });
     assert.deepEqual(await preview.locator(".context-usage-percent").allTextContents(), ["25%", "65%", "95%"]);

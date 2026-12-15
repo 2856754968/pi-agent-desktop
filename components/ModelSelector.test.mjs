@@ -4,6 +4,16 @@ import test from "node:test";
 
 const source = await readFile(new URL("./ModelSelector.tsx", import.meta.url), "utf8");
 
+test("specific model families take precedence", async () => {
+  const { createJiti } = await import("jiti");
+  const { modelDescription } = await createJiti(import.meta.url).import("../lib/model-description.ts");
+  assert.match(modelDescription("deepseek-ocr", "", "zh"), /文档识别/);
+  assert.match(modelDescription("gpt-image-1", "", "en"), /image generation/i);
+  assert.match(modelDescription("gpt-5.4-mini", "", "zh"), /轻量/);
+  assert.ok(modelDescription("sensenova", "", "en"));
+  assert.equal(modelDescription("unknown-no-family", "", "zh"), null);
+});
+
 test("does not autofocus the model filter on mobile", () => {
   // Autofocus would open the on-screen keyboard as soon as the picker opens.
   assert.match(source, /aria-label=\{t\("chat\.filterModels"\)\}[\s\S]*?autoFocus=\{!isMobile\}/);
@@ -20,6 +30,8 @@ test("groups show the provider's display name and the filter matches it, its id 
     { provider: "aliyun-bailian", modelId: "qwen3.7-plus", name: "Qwen 3.7 Plus" },
   ];
   const ids = (query) => filterModelOptions(options, query).map((option) => option.modelId);
+  assert.deepEqual(ids("  PLUS   aliyun\t3.7 "), ["qwen3.7-plus"]);
+  assert.deepEqual(ids("GLM DeepSeek"), []);
   assert.deepEqual(ids("z.ai coding"), ["glm-5.3"]);
   assert.deepEqual(ids("zai-coding-cn"), ["glm-5.3"]);
   assert.deepEqual(ids("aliyun-bailian/qwen"), ["qwen3.7-plus"]);

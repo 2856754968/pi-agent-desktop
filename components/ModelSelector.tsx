@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { isImeComposing } from "@/lib/ime";
@@ -36,6 +36,30 @@ interface ModelSelectorProps {
 }
 
 const MODEL_FILTER_THRESHOLD = 8;
+const MODEL_CHUNK = 32;
+
+// Keep native scrolling and variable row heights. Defer distant chunks until
+// first approach, or mount immediately when keyboard navigation targets one.
+function ModelChunk({ options, targeted, render }: {
+  options: ModelSelectorOption[];
+  targeted: boolean;
+  render: (option: ModelSelectorOption) => React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (seen || !ref.current) return;
+    if (targeted) { setSeen(true); return; }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setSeen(true);
+    }, { root: ref.current.closest(".app-menu-list"), rootMargin: "640px 0px" });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [seen, targeted]);
+  return <div ref={ref} style={seen || targeted ? undefined : { height: options.length * 48 }}>
+    {(seen || targeted) && options.map(render)}
+  </div>;
+}
 const MODEL_OPTION_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 function compareModelOptions(a: ModelSelectorOption, b: ModelSelectorOption): number {
@@ -45,15 +69,14 @@ function compareModelOptions(a: ModelSelectorOption, b: ModelSelectorOption): nu
 }
 
 export function filterModelOptions(options: ModelSelectorOption[], query: string): ModelSelectorOption[] {
-  const normalizedQuery = query.trim().toLocaleLowerCase();
-  if (!normalizedQuery) return options;
+  const terms = query.trim().toLocaleLowerCase().split(/\s+/);
+  if (!terms[0]) return options;
 
-  return options.filter((option) => (
-    // Name, id, the provider's name and id, and provider/modelId all match (upstream #1308, #1514).
-    `${option.name} ${option.modelId} ${option.provider} ${option.providerName ?? ""} ${option.provider}/${option.modelId}`
-      .toLocaleLowerCase()
-      .includes(normalizedQuery)
-  ));
+  return options.filter((option) => {
+    const text = `${option.name} ${option.modelId} ${option.provider} ${option.providerName ?? ""} ${option.provider}/${option.modelId}`
+      .toLocaleLowerCase();
+    return terms.every(term => text.includes(term));
+  });
 }
 
 export function ModelSelector({
@@ -86,7 +109,8 @@ export function ModelSelector({
   const sortedOptions = useMemo(() => [...options].sort(compareModelOptions), [options]);
   const grouped = sortedOptions.some((option) => option.provider !== sortedOptions[0]?.provider);
   const searching = Boolean(filter.trim());
-  const filteredOptions = filterModelOptions(sortedOptions, filter);
+  const [cursor, setCursor] = useState(-1);
+  const filteredOptions = useMemo(() => filterModelOptions(sortedOptions, filter), [sortedOptions, filter]);
   const showFilter = sortedOptions.length > MODEL_FILTER_THRESHOLD;
   const modelsByProvider: { provider: string; label: string; options: ModelSelectorOption[] }[] = [];
 
@@ -95,6 +119,15 @@ export function ModelSelector({
     if (group) group.options.push(option);
     else modelsByProvider.push({ provider: option.provider, label: option.providerName || option.provider, options: [option] });
   }
+
+  const visibleModels = modelsByProvider.flatMap(group =>
+    searching || !collapsedProviders.has(group.provider) ? group.options : []);
+  const highlighted = open ? visibleModels[cursor] : undefined;
+  const activeId = panelId + "-highlight";
+  useLayoutEffect(() => {
+    if (highlighted) document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
+    if (!open) setCursor(-1);
+  }, [highlighted, open, activeId]);
 
   const currentName = selectedLabel ?? (value
     ? sortedOptions.find((option) => option.modelId === value.modelId && option.provider === value.provider)?.name ?? value.modelId
@@ -290,7 +323,22 @@ export function ModelSelector({
               <div style={{ flexShrink: 0, padding: "6px 8px", borderBottom: "var(--hairline) solid var(--border)" }}>
                 <input
                   value={filter}
-                  onChange={(event) => setFilter(event.target.value)}
+                  aria-activedescendant={highlighted ? activeId : undefined}
+                  onChange={(event) => {
+                    setFilter(event.target.value);
+                    setCursor(-1);
+                    panelRef.current?.querySelector(".app-menu-list")?.scrollTo(0, 0);
+                  }}
+                  onKeyDown={(event) => {
+                    if (isImeComposing(event) || !visibleModels.length) return;
+                    const count = visibleModels.length;
+                    if (event.key === "ArrowDown") setCursor((cursor + 1) % count);
+                    else if (event.key === "ArrowUp") setCursor(cursor <= 0 ? count - 1 : cursor - 1);
+                    else if (event.key === "Enter") choose(highlighted ?? visibleModels[0]);
+                    else return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }}
                   placeholder={t("chat.filterModels")}
                   aria-label={t("chat.filterModels")}
                   // On phones, focusing the filter opens the on-screen keyboard,
@@ -334,6 +382,26 @@ export function ModelSelector({
               ) : modelsByProvider.map((group) => {
                 const expanded = searching || !collapsedProviders.has(group.provider);
                 const groupId = `${panelId}-${group.provider}`;
+                const renderOption = (option: ModelSelectorOption) => (
+                  <SelectorRow
+                    key={`${option.provider}:${option.modelId}`}
+                    optionId={highlighted === option ? activeId : undefined}
+                    highlighted={highlighted === option}
+                    active={option.modelId === value?.modelId && option.provider === value?.provider}
+                    onSelect={() => choose(option)}
+                    star={onSetDefault ? {
+                      isDefault: option.modelId === defaultValue?.modelId && option.provider === defaultValue?.provider,
+                      saveLabel: t("chat.saveDefaultModel"),
+                      defaultLabel: t("chat.defaultModel"),
+                      onSave: () => saveDefault(option),
+                    } : undefined}
+                  >
+                    <ModelIcon provider={option.provider} modelId={option.modelId} name={option.name} />
+                    <span className="model-option-copy"><OptionLabel label={option.name} />
+                      <span className="model-option-description">{modelDescription(option.modelId, option.name, locale) ?? t("effects.customModel")}</span>
+                    </span>
+                  </SelectorRow>
+                );
                 return <div key={group.provider}>
                   {grouped && (
                     <button type="button" className="model-provider-toggle" aria-expanded={expanded} aria-controls={groupId} disabled={searching}
@@ -350,24 +418,12 @@ export function ModelSelector({
                     </button>
                   )}
                   <div id={groupId} role={grouped ? "listbox" : undefined} aria-label={grouped ? group.label : undefined} hidden={!expanded}>
-                    {expanded && group.options.map((option) => (
-                      <SelectorRow
-                        key={`${option.provider}:${option.modelId}`}
-                        active={option.modelId === value?.modelId && option.provider === value?.provider}
-                        onSelect={() => choose(option)}
-                        star={onSetDefault ? {
-                          isDefault: option.modelId === defaultValue?.modelId && option.provider === defaultValue?.provider,
-                          saveLabel: t("chat.saveDefaultModel"),
-                          defaultLabel: t("chat.defaultModel"),
-                          onSave: () => saveDefault(option),
-                        } : undefined}
-                      >
-                        <ModelIcon provider={option.provider} modelId={option.modelId} name={option.name} />
-                        <span className="model-option-copy"><OptionLabel label={option.name} />
-                          <span className="model-option-description">{modelDescription(option.modelId, option.name, locale) ?? t("effects.customModel")}</span>
-                        </span>
-                      </SelectorRow>
-                    ))}
+                    {expanded && (visibleModels.length <= 160 ? group.options.map(renderOption) :
+                      Array.from({ length: Math.ceil(group.options.length / MODEL_CHUNK) }, (_, index) => {
+                        const chunk = group.options.slice(index * MODEL_CHUNK, (index + 1) * MODEL_CHUNK);
+                        return <ModelChunk key={filter + ":" + index} options={chunk} render={renderOption}
+                          targeted={!!highlighted && chunk.includes(highlighted)} />;
+                      }))}
                   </div>
                 </div>;
               })}

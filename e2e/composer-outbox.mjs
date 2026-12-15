@@ -75,6 +75,13 @@ try {
     await main.getAttribute('data-action').then(action => assert.equal(action, 'stop'));
     assert.equal(await page.locator('[data-action="stop"]').count(), 1);
     assert.equal(await page.locator('.composer-stop-button,.composer-queue-button').count(), 0);
+    const hint = await editor.getAttribute("placeholder");
+    assert.ok(hint);
+    await editor.focus();
+    await editor.dispatchEvent("compositionstart");
+    assert.equal(await editor.getAttribute("placeholder"), "", "no hint beneath IME preedit");
+    await editor.dispatchEvent("compositionend");
+    assert.equal(await editor.getAttribute("placeholder"), hint);
     await checkComposerGeometry(page);
     await editor.fill('做完之后再检查一下测试');
     assert.equal(await main.getAttribute('data-action'), 'queue');

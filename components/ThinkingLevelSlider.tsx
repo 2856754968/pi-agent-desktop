@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 interface Step { value: string; label: string; description: string }
 
@@ -15,7 +15,16 @@ export function ThinkingLevelSlider({ steps, value, label, faster, deeper, onCha
 }) {
   const [draft, setDraft] = useState<number | null>(null);
   const held = useRef(false);
-  const selected = Math.max(0, steps.findIndex(step => step.value === value));
+  // Keep the last commit visible while the parent still has the previous
+  // value. A rejected change must not leave the slider stuck on that stop.
+  const [pending, setPending] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pending) return;
+    if (pending === value) { setPending(null); return; }
+    const timer = setTimeout(() => setPending(null), 1500);
+    return () => clearTimeout(timer);
+  }, [pending, value]);
+  const selected = Math.max(0, steps.findIndex(step => step.value === (pending ?? value)));
   const last = Math.max(0, steps.length - 1);
   const position = Math.min(last, Math.max(0, draft ?? selected));
   const nearest = Math.round(position);
@@ -23,14 +32,17 @@ export function ThinkingLevelSlider({ steps, value, label, faster, deeper, onCha
   if (!step) return null;
   const commit = (index: number) => {
     const next = steps[Math.min(last, Math.max(0, Math.round(index)))];
-    if (next && next.value !== value) onChange(next.value);
+    if (next && next.value !== (pending ?? value)) {
+      setPending(next.value);
+      onChange(next.value);
+    }
     setDraft(null);
   };
   return (
     <div className="thinking-level-slider" data-apex={last > 0 && nearest === last || undefined}
       data-dragging={draft !== null || undefined}>
       <div className="thinking-level-slider-head">
-        <span>{label}</span><strong>{step.label}</strong>
+        <span>{label}</span><strong key={step.value}>{step.label}</strong>
         {onSaveDefault && step.value !== "auto" && (
           <button type="button" className={`app-default-star${defaultLevel === step.value ? " is-default" : ""}`}
             aria-label={defaultLevel === step.value ? defaultLabel : saveDefaultLabel}
@@ -70,6 +82,10 @@ export function ThinkingLevelSlider({ steps, value, label, faster, deeper, onCha
               : ["ArrowLeft", "ArrowDown"].includes(event.key) ? selected - 1 : null;
             if (index !== null) { event.preventDefault(); event.stopPropagation(); commit(index); }
           }} />
+        {step.value !== "off" && step.value !== "auto" && (
+          <span key={step.value} aria-hidden="true" className="thinking-level-feedback"
+            style={{ "--effort-scale": 1 + nearest / Math.max(1, last) } as CSSProperties} />
+        )}
         <div className="thinking-level-slider-ticks" aria-hidden="true">
           {steps.map((item, index) => <span key={item.value} data-passed={index <= nearest || undefined}
             style={{ left: `${last ? index / last * 100 : 0}%` }} />)}

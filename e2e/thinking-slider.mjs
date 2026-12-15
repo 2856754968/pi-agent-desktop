@@ -19,6 +19,17 @@ const server = createServer((req, res) => {
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const browser = await chromium.launch({ headless: true, channel: process.env.E2E_BROWSER_CHANNEL || "chrome" });
 try {
+  {
+    const page = await browser.newPage();
+    await page.goto("http://127.0.0.1:" + server.address().port + "/#no-echo");
+    const slider = page.getByRole("slider");
+    await slider.press("ArrowRight");
+    assert.match(await slider.getAttribute("aria-valuetext"), /^high:/, "hold the selected level until echo");
+    assert.equal(await page.locator("output").getAttribute("data-commits"), "1");
+    assert.ok(await page.evaluate(() => document.getAnimations().some(a => a.animationName?.startsWith("thinking-level-"))));
+    await page.waitForFunction(() => document.querySelector("input").getAttribute("aria-valuetext").startsWith("medium:"));
+    await page.close();
+  }
   for (const theme of ["light", "dark"]) for (const width of [1280, 390, 320]) {
     const page = await browser.newPage({ viewport: { width, height: 720 }, reducedMotion: "reduce" });
     const errors = []; page.on("pageerror", e => errors.push(e.message));

@@ -18,6 +18,7 @@ function Dashboard() {
   const [range, setRange] = useState<HomeUsageRange>("all");
   const [expanded, setExpanded] = useState(false);
   const [bookPick] = useState(() => Math.random());
+  const [visitTokens, setVisitTokens] = useState<number | null>(null);
   const [tab, setTab] = useState<"overview" | "models">("overview");
   const [result, setResult] = useState<{ range: HomeUsageRange; data: HomeUsage } | null>(null);
   const [history, setHistory] = useState<HomeUsage | null>(null);
@@ -32,7 +33,10 @@ function Dashboard() {
       .then(async (response) => {
         if (!response.ok) throw new Error("Usage unavailable");
         const data: HomeUsage = await response.json();
-        if (!controller.signal.aborted) { setResult({ range, data }); if (range === "all") setHistory(data); }
+        if (controller.signal.aborted) return;
+        setVisitTokens(first => first ?? data.tokens);
+        setResult({ range, data });
+        if (range === "all") setHistory(data);
       })
       .catch(() => { if (!controller.signal.aborted) setError(true); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -80,7 +84,7 @@ function Dashboard() {
     });
   }, [history]);
   const chartMax = Math.max(1, ...chartDays.map((day) => day.tokens));
-  const funBook = tokenBook(data?.tokens, bookPick);
+  const funBook = tokenBook(data?.tokens, bookPick, visitTokens);
   const funText = funBook
     ? t(funBook.collection ? "home.funCollection" : "home.funBook", { count: format(funBook.count), book: funBook.title[locale.startsWith("zh") ? "zh" : "en"] })
     : null;

@@ -5,7 +5,7 @@ import { ContextUsageMeter } from "./ContextUsageRing";
 import { AppSelect } from "./AppSelect";
 import { ConfigSwitch } from "./SettingsUi";
 
-function Toggle({ effect }: { effect: "caretMotion" | "streamReveal" | "contextPercent" | "thinkingSteps" }) {
+function Toggle({ effect }: { effect: "sidebarPeek" | "caretMotion" | "streamReveal" | "contextPercent" | "thinkingSteps" }) {
   const { t } = useI18n();
   const value = useChatEffect(effect);
   return <div className="settings-option">
@@ -46,6 +46,7 @@ export function ChatEffectsSettings() {
         ))}
       </div>
       <Toggle effect="thinkingSteps" />
+      <Toggle effect="sidebarPeek" />
     </div>
   </section>;
 }

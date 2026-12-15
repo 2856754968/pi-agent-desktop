@@ -10,6 +10,7 @@ export const APP_PREF_KEYS = {
   fonts: "pi-fonts",
   homeMascot: "pi-home-mascot",
   homeDashboard: "pi-home-dashboard",
+  sidebarPeek: "pi-sidebar-peek",
   caretMotion: "pi-caret-motion",
   streamReveal: "pi-stream-reveal",
   thinkingSteps: "pi-thinking-steps",

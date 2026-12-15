@@ -22,6 +22,28 @@ await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const base = "http://127.0.0.1:" + server.address().port;
 const browser = await chromium.launch({ headless: true, channel: process.env.E2E_BROWSER_CHANNEL || "chrome" });
 try {
+  {
+    const page = await browser.newPage();
+    await page.goto(base + "/?large");
+    const trigger = page.getByRole("button", { name: "Model", exact: true });
+    await trigger.click();
+    const list = page.getByRole("listbox");
+    await list.getByRole("option").first().waitFor();
+    assert.ok(await list.getByRole("option").count() < 160, "bound initial large menu mount");
+    const filter = page.getByRole("textbox");
+    await filter.fill("zz-");
+    await list.locator(".app-menu-list").evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await list.getByText("zz-499", { exact: true }).waitFor({ timeout: 3000 });
+    await filter.press("ArrowDown");
+    await filter.press("ArrowUp");
+    assert.equal(await filter.evaluate(el => document.getElementById(el.getAttribute("aria-activedescendant"))?.querySelector('.model-option-copy')?.innerText.trim().split("\n")[0]), "zz-499");
+    await filter.press("Enter");
+    assert.match(await trigger.innerText(), /zz-499/);
+    await trigger.click();
+    await filter.fill("499 relay");
+    await list.getByRole("option").filter({ hasText: "zz-499" }).click();
+    await page.close();
+  }
   for (const theme of ["light", "dark"]) for (const width of [1280, 390, 320]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     const errors = [], external = [];
@@ -63,6 +85,14 @@ try {
     const button = await trigger.boundingBox();
     assert.ok(menu.y >= 0 && menu.y + menu.height <= button.y, "menu fits above the composer");
     const filter = page.getByRole("textbox");
+    await filter.fill("sonnet relay");
+    assert.equal(await list.getByRole("option").count(), 1);
+    await filter.press("ArrowDown");
+    await filter.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+    assert.ok(await list.isVisible());
+    await filter.press("Enter");
+    assert.equal(await list.count(), 0);
+    await trigger.click();
     await filter.fill("deepseek");
     assert.equal(await list.getByRole("option").count(), 1);
     await modelRow("DeepSeek V4").click();

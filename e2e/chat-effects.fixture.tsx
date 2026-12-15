@@ -6,12 +6,28 @@ import { ChatInput } from "../components/ChatInput";
 import { MessageView } from "../components/MessageView";
 import { ContextUsageRing } from "../components/ContextUsageRing";
 
+import { useSidebarPeek } from "../hooks/useSidebarPeek";
+
+function SidebarPreview() {
+  const [pinned, setPinned] = useState(false);
+  const peek = useSidebarPeek(!pinned && window.innerWidth > 640);
+  return <>
+    {peek.enabled && !peek.visible && <div className="sidebar-peek-edge" {...peek.hover} />}
+    {peek.visible && <aside className="sidebar-container sidebar-peek" {...peek.hover}
+      style={{ zIndex: 200, background: "var(--bg-panel)" }}>
+      <button onClick={() => setPinned(true)}>Pin sidebar</button>
+    </aside>}
+    {pinned && <button onClick={() => setPinned(false)}>Unpin sidebar</button>}
+  </>;
+}
+
 function Fixture() {
   const [messages, setMessages] = useState<{ content: string; timestamp: number }[]>([]);
   const [text, setText] = useState("Existing **Markdown**");
   const [streaming, setStreaming] = useState(true);
   const [thinking, setThinking] = useState("Line 1");
   return <I18nProvider><main>
+    <SidebarPreview />
     <ChatEffectsSettings />
     <div className="chat-window" style={{ position: "relative", height: 550, display: "flex", flexDirection: "column" }}>
       <div style={{ overflow: "auto", flex: 1 }} data-transcript>

@@ -11,6 +11,13 @@ const options = [
   ["grok-4", "Grok 4"], ["custom-model", "Custom model"],
 ].map(([modelId, name]) => ({ provider: "my-relay", modelId, name }));
 
+if (location.search === "?large") {
+  for (let i = 0; i < 500; i++) {
+    const id = "zz-" + String(i).padStart(3, "0");
+    options.push({ provider: "my-relay", modelId: id, name: id });
+  }
+}
+
 function Fixture() {
   const [value, setValue] = useState({ provider: "my-relay", modelId: "claude-sonnet-4-6" });
   const [defaultValue, setDefaultValue] = useState(value);

@@ -717,6 +717,50 @@
     "collection": false
   },
   {
+    "tokens": 2023259,
+    "key": "home.reference.russianNovels",
+    "title": {
+      "zh": "托尔斯泰与陀思妥耶夫斯基长篇四部选",
+      "en": "four novels by Tolstoy and Dostoevsky"
+    },
+    "collection": true,
+    "members": [
+      "home.reference.homeBookWarAndPeace",
+      "home.reference.homeBookAnnaKarenina",
+      "home.reference.homeBookCrimeAndPunishment",
+      "home.reference.homeBookBrothersKaramazov"
+    ]
+  },
+  {
+    "tokens": 2157000,
+    "key": "home.reference.fantasyShelf",
+    "title": {
+      "zh": "《霍比特人》《魔戒》与《哈利·波特》合集",
+      "en": "The Hobbit, The Lord of the Rings and Harry Potter combined"
+    },
+    "collection": true,
+    "members": [
+      "home.reference.homeBookHobbit",
+      "home.reference.homeBookLordOfTheRings",
+      "home.reference.homeBookHarryPotter"
+    ]
+  },
+  {
+    "tokens": 3259494,
+    "key": "home.reference.frenchNovels",
+    "title": {
+      "zh": "法国长篇四部选（雨果、大仲马、福楼拜、普鲁斯特）",
+      "en": "four novels by Hugo, Dumas, Flaubert and Proust"
+    },
+    "collection": true,
+    "members": [
+      "home.reference.homeBookLesMiserables",
+      "home.reference.homeBookCountOfMonteCristo",
+      "home.reference.homeBookMadameBovary",
+      "home.reference.homeBookLostTime"
+    ]
+  },
+  {
     "tokens": 3283407,
     "key": "home.reference.fourClassics",
     "title": {
@@ -724,5 +768,174 @@
       "en": "the Four Great Classical Chinese Novels"
     },
     "collection": true
+  },
+  {
+    "tokens": 6000000,
+    "key": "home.reference.zizhiTongjian",
+    "title": {
+      "zh": "《资治通鉴》（含考异与胡注）",
+      "en": "Zizhi Tongjian with textual notes and Hu Sanxing’s commentary"
+    },
+    "collection": true,
+    "estimate": "Approx. 6000000 Chinese characters × 1 token per character; rough length comparison, not a tokenizer measurement.",
+    "source": "https://www.nlc.cn/web/zdxm/bbjd/dtxx/xmdt/20231127_217350.shtml"
+  },
+  {
+    "tokens": 13333333,
+    "key": "home.reference.churchillBiography",
+    "title": {
+      "zh": "丘吉尔传记及文献集（8 卷正传、16 卷附编）",
+      "en": "the Churchill biography (8 volumes and 16 companion volumes)"
+    },
+    "collection": true,
+    "estimate": "10,000,000 English words × 4/3 tokens per word, rounded. Historical 24-volume scope, not the later expanded set.",
+    "source": "https://www.guinnessworldrecords.com/world-records/67405-longest-biography"
+  },
+  {
+    "tokens": 23500000,
+    "key": "home.reference.cihai7",
+    "title": {
+      "zh": "《辞海》第七版",
+      "en": "Cihai (7th edition)"
+    },
+    "collection": true,
+    "estimate": "Approx. 23500000 Chinese characters × 1 token per character; rough length comparison, not a tokenizer measurement.",
+    "source": "https://www.cishu.com.cn/News_Details.aspx?ID=97"
+  },
+  {
+    "tokens": 37340000,
+    "key": "home.reference.songPoetry",
+    "title": {
+      "zh": "《全宋诗》（72 册）",
+      "en": "Complete Song Poetry (72 volumes)"
+    },
+    "collection": true,
+    "estimate": "Approx. 37340000 Chinese characters × 1 token per character; rough length comparison, not a tokenizer measurement.",
+    "source": "https://www.gmw.cn/01ds/1999-08/18/GB/ds%5E263%5E0%5EDS1817.htm"
+  },
+  {
+    "tokens": 47000000,
+    "key": "home.reference.twentyFourHistories",
+    "title": {
+      "zh": "《二十四史》（中华书局点校本）",
+      "en": "the Twenty-Four Histories (Zhonghua edition)"
+    },
+    "collection": true,
+    "estimate": "Approx. 47000000 Chinese characters × 1 token per character; rough length comparison, not a tokenizer measurement.",
+    "source": "http://www.news.cn/ent/20230717/9c40fa23cf90422aa08980d3ff4cb7a3/c.html"
+  },
+  {
+    "tokens": 53000000,
+    "key": "home.reference.historyShelf",
+    "title": {
+      "zh": "《二十四史》与《资治通鉴》注本合集",
+      "en": "the Twenty-Four Histories and annotated Zizhi Tongjian combined"
+    },
+    "collection": true,
+    "members": [
+      "home.reference.twentyFourHistories",
+      "home.reference.zizhiTongjian"
+    ]
+  },
+  {
+    "tokens": 60000000,
+    "key": "home.reference.chinaEncyclopedia2",
+    "title": {
+      "zh": "《中国大百科全书》第二版",
+      "en": "the Encyclopedia of China (2nd edition)"
+    },
+    "collection": true,
+    "estimate": "Approx. 60000000 Chinese characters × 1 token per character; rough length comparison, not a tokenizer measurement.",
+    "source": "http://www.ecph.com.cn/index.php/index/book/bookContent/id/114.html"
+  },
+  {
+    "tokens": 100000000,
+    "key": "home.reference.songProse",
+    "title": {
+      "zh": "《全宋文》",
+      "en": "Complete Song Prose"
+    },
+    "collection": true,
+    "estimate": "Approx. 100000000 Chinese characters × 1 token per character; rough length comparison, not a tokenizer measurement.",
+    "source": "https://gwh.pku.edu.cn/info/1150/1174.htm"
+  },
+  {
+    "tokens": 137340000,
+    "key": "home.reference.songLiterature",
+    "title": {
+      "zh": "《全宋诗》与《全宋文》合集",
+      "en": "Complete Song Poetry and Complete Song Prose combined"
+    },
+    "collection": true,
+    "members": [
+      "home.reference.songPoetry",
+      "home.reference.songProse"
+    ]
+  },
+  {
+    "tokens": 160000000,
+    "key": "home.reference.gujinTushu",
+    "title": {
+      "zh": "《古今图书集成》",
+      "en": "the Imperial Encyclopedia of Ancient and Modern Times"
+    },
+    "collection": true,
+    "estimate": "Approx. 160000000 Chinese characters × 1 token per character; rough length comparison, not a tokenizer measurement.",
+    "source": "https://gjtsjc.gxu.edu.cn/jt_js1.htm"
+  },
+  {
+    "tokens": 370000000,
+    "key": "home.reference.yongleEncyclopedia",
+    "title": {
+      "zh": "《永乐大典》（原书规模）",
+      "en": "the original Yongle Encyclopedia"
+    },
+    "collection": true,
+    "estimate": "Approx. 370000000 Chinese characters × 1 token per character; rough length comparison, not a tokenizer measurement.",
+    "source": "https://xinwen.bjd.com.cn/content/s693e1e63e4b0377c883a9e6a.html"
+  },
+  {
+    "tokens": 500000000,
+    "key": "home.reference.chinaEncyclopedia3",
+    "title": {
+      "zh": "《中国大百科全书》第三版（网络版 50 万条）",
+      "en": "the Encyclopedia of China (3rd edition, 500,000 online entries)"
+    },
+    "collection": true,
+    "estimate": "Approx. 500000000 Chinese characters × 1 token per character; rough length comparison, not a tokenizer measurement.",
+    "source": "http://www.ecph.com.cn/index.php/index/view/index/id/576.html"
+  },
+  {
+    "tokens": 800000000,
+    "key": "home.reference.sikuQuanshu",
+    "title": {
+      "zh": "《四库全书》（文渊阁本）",
+      "en": "the Siku Quanshu (Wenyuan Pavilion edition)"
+    },
+    "collection": true,
+    "estimate": "Approx. 800000000 Chinese characters × 1 token per character; rough length comparison, not a tokenizer measurement.",
+    "source": "https://gjyy.tjnu.edu.cn/info/1064/1052.htm"
+  },
+  {
+    "tokens": 1800000000,
+    "key": "home.reference.basicClassics",
+    "title": {
+      "zh": "《中国基本古籍库》（一万种典籍）",
+      "en": "the Database of Chinese Classic Ancient Books (10,000 works)"
+    },
+    "collection": true,
+    "estimate": "Approx. 1800000000 Chinese characters × 1 token per character; rough length comparison, not a tokenizer measurement.",
+    "source": "https://lib.sicnu.edu.cn/ziyuandaohang/zhongguojibengujikufangzhiku"
+  },
+  {
+    "tokens": 2250000000,
+    "key": "home.reference.classicsLibrary10",
+    "title": {
+      "zh": "《中华经典古籍库》（前十期）",
+      "en": "the first ten releases of the Chinese Classics Library"
+    },
+    "collection": true,
+    "estimate": "Approx. 2250000000 Chinese characters × 1 token per character; rough length comparison, not a tokenizer measurement.",
+    "source": "https://www.ancientbooks.cn/buygoods?goodsid=401"
   }
 ]
