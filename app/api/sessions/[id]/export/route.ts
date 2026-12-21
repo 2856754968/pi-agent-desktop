@@ -91,7 +91,7 @@ async function exportSession(filePath: string, outputPath: string): Promise<void
   // "Critical dependency: the request of a dependency is an expression" (a
   // static context module that could never match). The target always exists on
   // disk at run time, so keep this import native for Node instead of bundling.
-  const { exportFromFile } = (await import(/* webpackIgnore: true */ exporterUrl)) as ExportHtmlModule;
+  const { exportFromFile } = (await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ exporterUrl)) as ExportHtmlModule;
   await exportFromFile(filePath, outputPath);
 }
 

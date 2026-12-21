@@ -24,6 +24,7 @@ import { useProjectNames } from "@/hooks/useProjectNames";
 import { formatCompactRelativeTime, formatRelativeTime } from "@/lib/i18n/format";
 import { createPortal } from "react-dom";
 import { ProjectPicker, selectProjectDirectoryNative } from "./ProjectPicker";
+import { ProjectPickerModal } from "./ProjectPickerModal";
 import {
   ProjectContextMenu,
   currentCheckout,
@@ -41,6 +42,7 @@ import { APP_PREF_KEYS, getPref, getPrefJson, removePref, setPref, setPrefJson }
 import { groupByProject } from "@/lib/project-group";
 import { filterSessionsByActivity, SESSION_ACTIVITY_FILTERS, type SessionActivityFilter } from "@/lib/session-activity-filter";
 import { AppSelect } from "./AppSelect";
+import { orderProjects, projectMoveRequest } from "@/lib/project-order";
 import { getProjectDisplayName, getProjectDisplayNames } from "@/lib/project-display";
 import { notifyDesktop } from "@/lib/desktop-notify";
 import { revealItemInDirNative } from "@/lib/desktop-native";
@@ -316,6 +318,14 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     const stored = getPrefJson<unknown>(APP_PREF_KEYS.chatSessionPages);
     return typeof stored === "number" && Number.isInteger(stored) && stored > 0 ? stored : 0;
   });
+  const draggedProjectRef = useRef<string | null>(null);
+  const [draggedProject, setDraggedProject] = useState<string | null>(null);
+  const [projectDrop, setProjectDrop] = useState<{ root: string; edge: "before" | "after" } | null>(null);
+  const endProjectDrag = () => {
+    draggedProjectRef.current = null;
+    setDraggedProject(null);
+    setProjectDrop(null);
+  };
   // Pins and archive of sessions, chats and projects live in the server's
   // `pi-web-session-state.json` (#272), never in localStorage: the desktop
   // webview's storage belongs to one `127.0.0.1:<port>` origin, and a new port
@@ -1581,17 +1591,31 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     : [];
   const fullProjectsByRoot = new Map(fullProjects.map(group => [group.projectRoot, group]));
   const matchingProjectsByRoot = new Map(matchingProjects.map(group => [group.projectRoot, group]));
-  const allProjects = filteringActivity
+  const visibleProjects = filteringActivity
     ? fullProjects.flatMap(({ projectRoot }) => {
         const group = matchingProjectsByRoot.get(projectRoot);
         return group ? [group] : [];
       })
     : matchingProjects;
+  const allProjects = orderProjects(
+    visibleProjects,
+    sessionUi.state.projectOrder,
+  );
   const activeProjects = pinnedFirst(
     allProjects.filter((group) => !archivedProjectRoots.has(group.projectRoot)),
     (group) => pinnedProjects.has(group.projectRoot),
   );
   const activeProjectRoots = activeProjects.map((group) => group.projectRoot);
+  // Dragging needs the saved order and the whole list: a search hides projects
+  // whose place the move would otherwise guess.
+  const canReorderProjects = sessionUiSynced && !trimmedSessionQuery && !filteringActivity;
+  const projectMove = (source: string, target: string, position: "before" | "after") => projectMoveRequest(
+    activeProjectRoots.filter((root) => pinnedProjects.has(root) === pinnedProjects.has(source)),
+    sessionUi.state.projectOrder ?? [],
+    source,
+    target,
+    position,
+  );
   const projectDisplayNames = getProjectDisplayNames(activeProjectRoots, projectNames);
   // A search looks inside the archive too, and unfolds it to show the matches.
   const archivedProjects = allProjects.filter((group) => archivedProjectRoots.has(group.projectRoot));
@@ -1751,7 +1775,40 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     const displayName = (archived ? archivedDisplayNames : projectDisplayNames).get(group.projectRoot) ?? group.displayName;
 
     return (
-      <div key={group.projectRoot} className={`sidebar-project-tree-group${isCollapsed ? " is-collapsed" : ""}${isActive ? " is-active" : ""}${archived ? " is-archived" : ""}`}>
+      <div
+        key={group.projectRoot}
+        data-project-root={group.projectRoot}
+        className={`sidebar-project-tree-group${isCollapsed ? " is-collapsed" : ""}${isActive ? " is-active" : ""}${archived ? " is-archived" : ""}${draggedProject === group.projectRoot ? " is-dragging" : ""}${projectDrop?.root === group.projectRoot ? ` drop-${projectDrop.edge}` : ""}`}
+        onDragOver={(e) => {
+          const source = draggedProjectRef.current;
+          // Not a drop target: another project's band, the archive, the dragged project itself.
+          if (archived || !source || !projectMove(source, group.projectRoot, "before")) {
+            if (source) setProjectDrop(null);
+            return;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = "move";
+          const row = e.currentTarget.querySelector(".sidebar-project-tree-row")?.getBoundingClientRect();
+          if (!row) return;
+          const edge = e.clientY < row.top + row.height / 2 ? "before" : "after";
+          setProjectDrop((prev) => (prev?.root === group.projectRoot && prev.edge === edge ? prev : { root: group.projectRoot, edge }));
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setProjectDrop(null);
+        }}
+        onDrop={(e) => {
+          const source = draggedProjectRef.current;
+          if (archived || !source) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const row = e.currentTarget.querySelector(".sidebar-project-tree-row")?.getBoundingClientRect();
+          const edge = row && e.clientY < row.top + row.height / 2 ? "before" : "after";
+          const request = projectMove(source, group.projectRoot, edge);
+          if (request) applySessionUiChange(request);
+          endProjectDrag();
+        }}
+      >
         <div
           className={`sidebar-project-tree-row${isMenuOpen ? " is-menu-open" : ""}`}
           onContextMenu={(e) => openProjectMenu(e, group.projectRoot, archived)}
@@ -1759,6 +1816,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           <button
             type="button"
             className="sidebar-project-tree-row-main"
+            draggable={!archived && canReorderProjects}
+            onDragStart={(e) => {
+              if (archived || !canReorderProjects) return;
+              draggedProjectRef.current = group.projectRoot;
+              setDraggedProject(group.projectRoot);
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", group.projectRoot);
+            }}
+            onDragEnd={endProjectDrag}
             data-sidebar-tree-row
             tabIndex={0}
             role="treeitem"
@@ -2606,36 +2672,36 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           />
         </ChatConfirmDialog>, document.body
       )}
-      {continueChat && (
-        <div className="project-picker-modal-overlay" role="dialog" aria-modal="true" aria-label={t("sidebar.continueInProject")} onClick={() => setContinueChat(null)}>
-          <div className="project-picker-modal-shell" onClick={(e) => e.stopPropagation()}>
-            <ProjectPicker
-              recentProjects={recentProjects}
-              selectedCwd={null}
-              selectedProject={null}
-              homeDir={homeDir}
-              onSelectCwd={(cwd) => void continueChatInProject(continueChat, cwd)}
-              variant="block"
-            />
-          </div>
-        </div>
+      {continueChat && createPortal(
+        <ProjectPickerModal title={t("sidebar.continueInProject")} onClose={() => setContinueChat(null)}>
+          <ProjectPicker
+            recentProjects={recentProjects}
+            selectedCwd={null}
+            selectedProject={null}
+            homeDir={homeDir}
+            onSelectCwd={(cwd) => void continueChatInProject(continueChat, cwd)}
+            onRequestClose={() => setContinueChat(null)}
+            variant="panel"
+          />
+        </ProjectPickerModal>,
+        document.body,
       )}
-      {projectPickerOpen && (
-        <div className="project-picker-modal-overlay" role="dialog" aria-modal="true" onClick={() => setProjectPickerOpen(false)}>
-          <div className="project-picker-modal-shell" onClick={(e) => e.stopPropagation()}>
-            <ProjectPicker
-              recentProjects={recentProjects}
-              selectedCwd={selectedCwdProp && !isChatCwd(selectedCwdProp) ? selectedCwdProp : null}
-              selectedProject={selectedProjectRoot}
-              homeDir={homeDir}
-              onSelectCwd={(cwd) => {
-                activateProject(cwd);
-                setProjectPickerOpen(false);
-              }}
-              variant="block"
-            />
-          </div>
-        </div>
+      {projectPickerOpen && createPortal(
+        <ProjectPickerModal title={t("sidebar.addProject")} onClose={() => setProjectPickerOpen(false)}>
+          <ProjectPicker
+            recentProjects={recentProjects}
+            selectedCwd={selectedCwdProp && !isChatCwd(selectedCwdProp) ? selectedCwdProp : null}
+            selectedProject={selectedProjectRoot}
+            homeDir={homeDir}
+            onSelectCwd={(cwd) => {
+              activateProject(cwd);
+              setProjectPickerOpen(false);
+            }}
+            onRequestClose={() => setProjectPickerOpen(false)}
+            variant="panel"
+          />
+        </ProjectPickerModal>,
+        document.body,
       )}
     </div>
   );

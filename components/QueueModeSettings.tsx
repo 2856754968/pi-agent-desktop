@@ -47,8 +47,8 @@ export function QueueModeSettings() {
   }
 
   const options = [
-    { value: "one-at-a-time", label: t("chat.queueMode.one-at-a-time") },
-    { value: "all", label: t("chat.queueMode.all") },
+    { value: "one-at-a-time", label: t("settings.queueMode.one-at-a-time") },
+    { value: "all", label: t("settings.queueMode.all") },
   ];
 
   return (

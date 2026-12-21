@@ -186,6 +186,13 @@
       "disposition": "accepted",
       "reason": "Backports upstream fixes #1538, #1816 ahead of the next merge; on merge prefer upstream's version and re-check the fork lines around it. `tail` stays an exact API cap."
     },
+    "app/api/sessions/[id]/export/route.ts": {
+      "risk": "low",
+      "drift": 2,
+      "structuralDrift": 2,
+      "disposition": "accepted",
+      "reason": "Keep the SDK exporter URL as a native Node import under both Turbopack and webpack."
+    },
     "app/api/sessions/[id]/route.ts": {
       "risk": "high",
       "drift": 272,
@@ -248,6 +255,13 @@
       "structuralDrift": 99,
       "disposition": "accepted",
       "reason": "Desktop worktree branch display and in-place branch switching. Incoming worktree API changes need review."
+    },
+    "app/login/page.tsx": {
+      "risk": "low",
+      "drift": 3,
+      "structuralDrift": 3,
+      "disposition": "accepted",
+      "reason": "Use the desktop product name on the login page."
     },
     "app/layout.tsx": {
       "risk": "medium",
@@ -752,6 +766,13 @@
       "disposition": "accepted",
       "reason": "Desktop API hardening: bounded multipart parsing for upload routes."
     },
+    "lib/chat-phase-label.ts": {
+      "risk": "low",
+      "drift": 4,
+      "structuralDrift": 4,
+      "disposition": "accepted",
+      "reason": "Show the file name and progress for a single read, edit or write operation."
+    },
     "lib/chat-lazy-load.ts": {
       "risk": "low",
       "drift": 4,
@@ -883,21 +904,21 @@
       "drift": 1919,
       "structuralDrift": 1919,
       "disposition": "accepted",
-      "reason": "Fork strings that should live in lib/i18n/locale-plugins.ts (2026-10-17 rule) crept back in with pi 1.7-1.9 adaptations and backports. Conflicts are textual; move fork keys out when touching it."
+      "reason": "Fork strings that should live in lib/i18n/fork-messages/ (2026-10-17 rule) crept back in with pi 1.7-1.9 adaptations and backports. Conflicts are textual; move fork keys out when touching it."
     },
     "lib/i18n/messages/zh-CN.ts": {
       "risk": "medium",
       "drift": 120,
       "structuralDrift": 120,
       "disposition": "accepted",
-      "reason": "Fork strings that should live in lib/i18n/locale-plugins.ts (2026-10-17 rule) crept back in with pi 1.7-1.9 adaptations and backports. Conflicts are textual; move fork keys out when touching it."
+      "reason": "Fork strings that should live in lib/i18n/fork-messages/ (2026-10-17 rule) crept back in with pi 1.7-1.9 adaptations and backports. Conflicts are textual; move fork keys out when touching it."
     },
     "lib/i18n/messages/zh-TW.ts": {
       "risk": "medium",
       "drift": 120,
       "structuralDrift": 120,
       "disposition": "accepted",
-      "reason": "Fork strings that should live in lib/i18n/locale-plugins.ts (2026-10-17 rule) crept back in with pi 1.7-1.9 adaptations and backports. Conflicts are textual; move fork keys out when touching it."
+      "reason": "Fork strings that should live in lib/i18n/fork-messages/ (2026-10-17 rule) crept back in with pi 1.7-1.9 adaptations and backports. Conflicts are textual; move fork keys out when touching it."
     },
     "lib/i18n/registry.ts": {
       "risk": "low",
@@ -1214,6 +1235,13 @@
       "disposition": "accepted",
       "reason": "Bounded first message in the session list."
     },
+    "lib/stacked-dialog.ts": {
+      "risk": "medium",
+      "drift": 38,
+      "structuralDrift": 38,
+      "disposition": "accepted",
+      "reason": "Keep covered workspace and settings controls inert until the last modal closes, then restore focus."
+    },
     "lib/subagent-runtime.ts": {
       "risk": "low",
       "drift": 2,
@@ -1393,17 +1421,19 @@
     "app/api/updates/",
     "components/desktop/",
     "components/ProjectPicker.tsx",
+    "components/ProjectPickerModal.tsx",
+    "lib/radio-group.ts",
     "components/UpdateReminder.tsx",
     "components/AppUpdatesSection.tsx",
     "components/path-ui.tsx",
     "hooks/useBranchSummary.ts",
-    "hooks/useSessionAutomation.ts",
+    "hooks/useAbortRetry.ts",
     "hooks/useCompactNotice.ts",
     "hooks/useScopeWarningDismissal.ts",
     "hooks/useForkAgentEvents.ts",
     "hooks/useSessionMentionPalette.ts",
     "components/SessionMentionMenu.tsx",
-    "components/SessionAutomationMenu.tsx",
+    "components/SessionActionsMenu.tsx",
     "components/ComposerProjectChip.tsx",
     "hooks/useDesktopWorkspaceTabs.ts",
     "hooks/useWorkspaceAvailability.ts",
@@ -1411,6 +1441,10 @@
     "hooks/useProjectWorktreeActions.ts",
     "lib/session-replacement.ts",
     "lib/i18n/locale-plugins.ts",
+    "lib/i18n/fork-locale.ts",
+    "lib/i18n/fork-messages/",
+    "lib/i18n/lazy-locales.ts",
+    "components/LazySettingsPanel.tsx",
     "components/fork-extractions.test.mjs",
     "lib/branding.ts",
     "lib/branding.test.mjs",

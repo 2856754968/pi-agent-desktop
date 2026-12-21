@@ -74,7 +74,7 @@ import { createSideChat, SIDE_REFUSAL_MESSAGES } from "@/lib/side-chat-client";
 import { branchSummaryHolds, useBranchSummary } from "@/hooks/useBranchSummary";
 import { useCompactNotice } from "@/hooks/useCompactNotice";
 import { useScopeWarningDismissal } from "@/hooks/useScopeWarningDismissal";
-import { useSessionAutomation, useSessionAutomationActions } from "@/hooks/useSessionAutomation";
+import { useAbortRetry } from "@/hooks/useAbortRetry";
 import { useForkAgentEvents, type PendingBash, type SummarizationRetry } from "@/hooks/useForkAgentEvents";
 import {
   INITIAL_STREAMING_STATE,
@@ -155,8 +155,6 @@ type AgentStateResponse = {
   steeringMode?: string;
   followUpMode?: string;
 };
-
-export type { SessionAutomation } from "@/hooks/useSessionAutomation";
 
 export interface QueuedMessages {
   steering: string[];
@@ -456,7 +454,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   } | null>(null);
   const [bashRunning, setBashRunning] = useState(false);
   const [pendingBash, setPendingBash] = useState<PendingBash | null>(null);
-  const { automation, setAutomation, syncAutomation } = useSessionAutomation();
   // Retry backoff for compaction/branch-summary regeneration (SDK 0.86
   // `summarization_retry_*`): shown next to the compact indicator so a
   // stuck-looking "Compacting…" explains itself.
@@ -673,6 +670,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     previousScrollTopRef.current = container.scrollTop;
   }, []);
 
+  // Explicit jump-to-latest attaches live follow immediately so streaming
+  // growth during the smooth scroll does not strand the viewport mid-page.
+  const resumeLiveFollow = useCallback(() => {
+    isNearBottomRef.current = true;
+    setShowScrollToBottom(false);
+    scrollToBottom("smooth");
+  }, [scrollToBottom]);
+
   // ── Render-phase session-switch bookkeeping ──
   // Save the departing session's scroll position now, while the DOM still
   // shows it: the message list is emptied in this same commit and the browser
@@ -799,8 +804,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
     setRoutedModel(state?.routedModel ?? null);
     setCacheWarming(state?.cacheWarming ?? null);
-    syncAutomation(state);
-  }, [syncAutomation]);
+  }, []);
 
   const resolveComposerDraftKey = useCallback((key: string | undefined) => {
     if (!key) return undefined;
@@ -2295,12 +2299,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         });
         break;
       }
-      case "queue_modes_changed":
-        syncAutomation({
-          steeringMode: event.steeringMode as string,
-          followUpMode: event.followUpMode as string,
-        });
-        break;
       case "queue_update":
         setQueuedMessages(previous => ({
           ...previous,
@@ -2360,7 +2358,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         handleForkAgentEvent(event);
         break;
     }
-  }, [addNotice, cancelEventStreamGrace, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, onSessionEnded, opts.chatInputRef, reconcileAgentState, refreshContextUsage, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncAutomation, syncLiveModel]);
+  }, [addNotice, cancelEventStreamGrace, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, onSessionEnded, opts.chatInputRef, reconcileAgentState, refreshContextUsage, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const beginComposerDelivery = useCallback((message: string, images?: AttachedImage[]) => {
@@ -2621,9 +2619,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [composerDraftKey, restoreRecalledPrompts]);
 
-  const { handleAbortRetry, handleSetAutomation } = useSessionAutomationActions<AgentStateResponse>({
-    sessionIdRef, setAutomation, addNotice, resync: syncLiveModel,
-  });
+  const handleAbortRetry = useAbortRetry(sessionIdRef);
 
   const handleFork = useCallback(async (entryId: string, draft?: ChatDraft) => {
     if (bashRunningRef.current) return;
@@ -2967,7 +2963,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             type: "set_auto_compaction",
             enabled: nextEnabled,
           });
-          setAutomation((prev) => ({ ...prev, autoCompactionEnabled: nextEnabled }));
           return complete({
             handled: true,
             message: nextEnabled
@@ -3065,7 +3060,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const message = e instanceof Error ? e.message : String(e);
       return complete({ handled: true, error: message });
     }
-  }, [activeLeafId, addNotice, ensureNewSession, handleCompact, startSideChat, isCompacting, loadModels, loadSession, loadSlashCommands, loadTools, opts.chatInputRef, promoteNewSession, onOpenSettings, onSessionForked, onSessionStatsPanelOpen, slashCommandsForMcp, setAutomation]);
+  }, [activeLeafId, addNotice, ensureNewSession, handleCompact, startSideChat, isCompacting, loadModels, loadSession, loadSlashCommands, loadTools, opts.chatInputRef, promoteNewSession, onOpenSettings, onSessionForked, onSessionStatsPanelOpen, slashCommandsForMcp]);
 
   // Let AgentSession.prompt decide atomically whether to queue against the
   // current run or start a new turn if it settled while the request was in
@@ -3821,9 +3816,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     cancelEdit: editEntryId ? cancelEdit : undefined,
     setNoticePaused: setPausedNoticeId,
     handleToolPresetChange, handleChatAccessRebuilt, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadTools, loadSlashCommands, requestArgumentCompletions, setActiveLeafId, setData, setMessages, loadContext,
-    scrollToBottom, scrollUserMsgToTop, scrollToMessage,
+    scrollToBottom, scrollUserMsgToTop, scrollToMessage, resumeLiveFollow,
     dispatch, setAgentRunning, setForkingEntryId,
-    bashRunning, pendingBash, summarizationRetry, automation, handleSetAutomation,
+    bashRunning, pendingBash, summarizationRetry,
     // Subscriptions
     handleAgentEventRef,
   };

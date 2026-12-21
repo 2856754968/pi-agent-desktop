@@ -11,11 +11,12 @@ test("the composer's column centres in the transcript's box, its scrollbar gutte
   // Desktop mirrors the measured track instead of depending on WebKit's
   // scrollbar-gutter support. Neither column reserves space for a minimap.
   assert.equal(constant("CHAT_MINIMAP_WIDTH"), 0);
-  assert.equal(constant("CHAT_COLUMN_PADDING"), 16);
+  assert.ok(chatWindow.includes('const CHAT_COLUMN_PADDING = "var(--chat-column-padding, 16px)";'));
+  assert.ok(!chatWindow.includes("${CHAT_COLUMN_PADDING}px"));
   assert.ok(chatWindow.includes("probe.offsetWidth - probe.clientWidth"));
   assert.ok(chatWindow.includes("paddingLeft: scrollbarGutter > 0 ? scrollbarGutter : undefined"));
   assert.ok(chatWindow.includes("paddingInline: scrollbarGutter"));
   assert.ok(chatWindow.includes("right: isMobile ? 0 : CHAT_MINIMAP_WIDTH"));
-  assert.ok(chatInput.includes('padding: compact ? 0 : "0 16px 8px"'));
+  assert.ok(chatInput.includes('padding: compact ? 0 : "0 var(--chat-column-padding, 16px) 8px"'));
   assert.doesNotMatch(chatWindow + chatInput, /--chat-scrollbar/);
 });

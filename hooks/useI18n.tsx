@@ -1,10 +1,10 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { APP_PREF_KEYS, getPref, setPref } from "@/lib/app-prefs";
-import { getLocalePlugin, getSupportedLocales } from "@/lib/i18n/registry";
+import { LOCALE_OPTIONS, loadLocale, loadedMessages } from "@/lib/i18n/lazy-locales";
 import { translateMessage } from "@/lib/i18n/format";
-import type { Locale, LocalePlugin, Translate, TranslationParams } from "@/lib/i18n/types";
+import type { Locale, Translate, TranslationParams } from "@/lib/i18n/types";
 
 const defaultLocale: Locale = "en";
 
@@ -12,17 +12,12 @@ interface I18nContextValue {
   locale: Locale;
   setLocale: (locale: Locale) => void;
   t: Translate;
-  supportedLocales: LocalePlugin[];
+  supportedLocales: typeof LOCALE_OPTIONS;
+  /** The initial language is ready, including the English fallback after a failed load. */
+  localeReady: boolean;
 }
 
 const I18nContext = createContext<I18nContextValue | null>(null);
-
-function getMessages(): Record<string, Record<string, string>> {
-  return Object.fromEntries(getSupportedLocales().flatMap((id) => {
-    const plugin = getLocalePlugin(id);
-    return plugin ? [[id, plugin.messages]] : [];
-  }));
-}
 
 function readInitialLocale(): Locale {
   const stored = getPref(APP_PREF_KEYS.locale);
@@ -32,38 +27,47 @@ function readInitialLocale(): Locale {
   return defaultLocale;
 }
 
+// Asked for while the page's code is still starting, so a stored language is on
+// its way before React hydrates. The provider below handles a failure.
+if (typeof window !== "undefined") void loadLocale(readInitialLocale()).catch(() => {});
+
 /**
  * 提供 Pi Web 的界面语言状态和翻译能力。
  * @param props React 子节点
  * @returns 包含语言上下文的 React 节点
  */
 export function I18nProvider({ children, initialLocale }: { children: React.ReactNode; initialLocale?: Locale }) {
-  const [savedLocale, setLocaleState] = useState<Locale | null>(initialLocale ?? null);
-  const locale = savedLocale ?? defaultLocale;
-  const supportedLocales = useMemo(
-    () => getSupportedLocales().map((id) => getLocalePlugin(id)).filter((plugin): plugin is LocalePlugin => Boolean(plugin)),
-    [],
-  );
-  const messages = useMemo(() => getMessages(), []);
+  const [locale, setLocaleState] = useState<Locale>(initialLocale ?? defaultLocale);
+  const [localeReady, setLocaleReady] = useState(initialLocale !== undefined);
+  // The last language asked for: one that loads slower must not replace it.
+  const requestedRef = useRef<Locale>(defaultLocale);
+
+  const applyLocale = useCallback(async (next: Locale): Promise<boolean> => {
+    requestedRef.current = next;
+    if (!loadedMessages[next]) await loadLocale(next);
+    if (requestedRef.current !== next) return false;
+    setLocaleState(next);
+    document.documentElement.lang = next;
+    return true;
+  }, []);
 
   useEffect(() => {
-    const next = readInitialLocale();
-    setLocaleState(next);
-    document.documentElement.lang = next;
-  }, []);
+    // A language that does not load leaves the page in English, and stays stored for the next visit.
+    void applyLocale(readInitialLocale()).catch(() => {}).finally(() => setLocaleReady(true));
+  }, [applyLocale]);
 
   const setLocale = useCallback((next: Locale) => {
-    if (!getLocalePlugin(next)) return;
-    setLocaleState(next);
-    document.documentElement.lang = next;
-    setPref(APP_PREF_KEYS.locale, next);
-  }, []);
+    void applyLocale(next).then(
+      (applied) => { if (applied) setPref(APP_PREF_KEYS.locale, next); },
+      (error: unknown) => console.error(`Could not load the ${next} messages:`, error),
+    );
+  }, [applyLocale]);
 
-  const t = useCallback((key: string, params?: TranslationParams) => translateMessage(locale, key, messages, params), [locale, messages]);
-  const value = useMemo(() => ({ locale, setLocale, t, supportedLocales }), [locale, setLocale, t, supportedLocales]);
+  const t = useCallback((key: string, params?: TranslationParams) => translateMessage(locale, key, loadedMessages, params), [locale]);
+  const value = useMemo(() => ({ locale, setLocale, t, supportedLocales: LOCALE_OPTIONS, localeReady }), [locale, setLocale, t, localeReady]);
 
   // The saved locale is browser-local. Mount translated content once it is known.
-  return savedLocale === null ? null : <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+  return !localeReady ? null : <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
 
 /**

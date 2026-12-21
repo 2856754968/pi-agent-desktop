@@ -84,7 +84,7 @@ Paths say what most files are: a route is `app/api/<url path>/route.ts`, server 
 
 Read the relevant topic before changing it. Fork notes take precedence where they differ from upstream notes.
 
-- [Sessions](docs/agents/sessions.md) and [fork sessions](docs/agents/fork-sessions.md) cover session lifecycle, transcripts, streaming, the sidebar and composer.
+- [Sessions](docs/agents/sessions.md) and [fork sessions](docs/agents/fork-sessions.md) cover session lifecycle, transcripts, streaming, the sidebar, composer, session actions and Settings › Agent behavior.
 - [Tools](docs/agents/tools.md), [subagents](docs/agents/subagents.md) and [fork tools and subagents](docs/agents/fork-tools-subagents.md) cover presets, prompts, Code mode and profiles.
 - [MCP runtime](docs/agents/mcp-runtime.md), [settings](docs/agents/mcp-settings.md), [test and sign-in](docs/agents/mcp-test-sign-in.md) and [adding servers](docs/agents/mcp-add.md).
 - [Models](docs/agents/models.md) and [fork models](docs/agents/fork-models.md) cover model selection, catalogs, provider auth and usage.

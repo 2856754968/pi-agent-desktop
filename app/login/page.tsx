@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useState, type FormEvent } from "react";
 import { EyeIcon, EyeOffIcon } from "@/components/PasswordIcons";
 import { I18nProvider, useI18n } from "@/hooks/useI18n";
+import { PRODUCT_NAME } from "@/lib/branding";
 import { safeLoginDestination } from "@/lib/login-destination";
 
 function safeDestination(): string {
@@ -55,7 +56,7 @@ function LoginForm() {
         <header className="web-login-brand">
           <Image src="/icons/icon-192.png" width={52} height={52} alt="" priority />
           <div>
-            <h1>Pi Web</h1>
+            <h1>{PRODUCT_NAME}</h1>
             <p>{t("auth.prompt")}</p>
           </div>
         </header>

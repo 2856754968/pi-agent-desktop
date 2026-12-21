@@ -9,6 +9,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { useDiffViewMode } from "@/hooks/useDiffViewMode";
 import { useProcessThinking } from "@/hooks/useProcessThinking";
 import { PRODUCT_NAME } from "@/lib/branding";
+import { isTauriDesktop } from "@/lib/desktop-updater";
 import {
   CHAT_CONTENT_WIDTH_DEFAULT,
   CHAT_CONTENT_WIDTH_MAX,
@@ -22,14 +23,13 @@ import { useEnterSendMode, setEnterSendMode } from "@/hooks/useEnterSendMode";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { clearStoredDrafts } from "@/lib/draft-store";
 import type { ProjectTrustStatus, ToolSettingsResponse } from "@/lib/api-types";
-import { SETTINGS_BUILTIN_TOOLS } from "@/lib/tool-presets";
-import { NOTICE_SETTING_KEYS, type NoticeSettingKey, type NoticeSettings } from "@/lib/transcript-notices";
 import {
   setLastSettingsSection,
   settingsSectionRequiresProject,
   type SettingsSection,
 } from "@/lib/settings-navigation";
 import { focusModalPanel, listenForPanelEscape } from "@/lib/stacked-dialog";
+import { handleRadioGroupKeyDown, radioTabIndex } from "@/lib/radio-group";
 import { applyUiPlatform } from "@/lib/ui-platform";
 import {
   isThinkingExpandedByDefault,
@@ -48,9 +48,9 @@ import { RemoteAccessSection } from "./RemoteAccessSection";
 import { RelaySection } from "./RelaySection";
 import { NetworkProxySection } from "./NetworkProxySection";
 import { TelemetrySettingsSection } from "./TelemetrySettingsSection";
+import { AgentBehaviorSection } from "./AgentBehaviorSection";
 import { ChatsSettingsSection } from "./ChatsSettingsSection";
 import { AppearanceSettings } from "./AppearanceSettings";
-import { QueueModeSettings } from "./QueueModeSettings";
 import { TerminalSettingsSection } from "./TerminalSettingsSection";
 import { TranscriptNoticeSettings } from "./TranscriptNoticeSettings";
 
@@ -118,8 +118,6 @@ function GeneralSettings({
   const [shellSettings, setShellSettings] = useState<ToolSettingsResponse | null>(null);
   const [shellSaving, setShellSaving] = useState(false);
   const [shellError, setShellError] = useState<string | null>(null);
-  const [builtinToolsSaving, setBuiltinToolsSaving] = useState(false);
-  const [builtinToolsError, setBuiltinToolsError] = useState<string | null>(null);
   const [thinkingExpanded, setThinkingExpanded] = useState(false);
   const [webAuthEnabled, setWebAuthEnabled] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -195,8 +193,8 @@ function GeneralSettings({
 
           <section className="settings-general-section">
             <h3 className="settings-general-heading">{t("common.language")}</h3>
-            <div role="radiogroup" aria-label={t("common.language")} className="settings-language-options">
-              {supportedLocales.map((plugin) => {
+            <div role="radiogroup" aria-label={t("common.language")} className="settings-language-options" onKeyDown={handleRadioGroupKeyDown}>
+              {supportedLocales.map((plugin, index) => {
                 const selected = locale === plugin.id;
                 return (
                   <button
@@ -204,6 +202,7 @@ function GeneralSettings({
                     type="button"
                     role="radio"
                     aria-checked={selected}
+                    tabIndex={radioTabIndex(selected, index, supportedLocales.some((item) => item.id === locale))}
                     onClick={() => setLocale(plugin.id as typeof locale)}
                     className="settings-language-option"
                   >
@@ -336,11 +335,12 @@ function GeneralSettings({
               </div>
               <div className="settings-chat-option settings-chat-choice-option">
                 <span title={t("appSettings.diffViewModeHint")}>{t("appSettings.diffViewMode")}</span>
-                <div className="settings-choice-group" role="radiogroup" aria-label={t("appSettings.diffViewMode")}>
+                <div className="settings-choice-group" role="radiogroup" onKeyDown={handleRadioGroupKeyDown} aria-label={t("appSettings.diffViewMode")}>
                   <button
                     type="button"
                     role="radio"
                     aria-checked={diffViewMode === "split"}
+                    tabIndex={diffViewMode === "split" ? 0 : -1}
                     className="settings-choice-option"
                     onClick={() => setDiffViewMode("split")}
                   >
@@ -350,6 +350,7 @@ function GeneralSettings({
                     type="button"
                     role="radio"
                     aria-checked={diffViewMode === "unified"}
+                    tabIndex={diffViewMode === "unified" ? 0 : -1}
                     className="settings-choice-option"
                     onClick={() => setDiffViewMode("unified")}
                   >
@@ -359,11 +360,12 @@ function GeneralSettings({
               </div>
               <div className="settings-chat-option settings-chat-choice-option">
                 <span title={t("appSettings.processThinkingHint")}>{t("appSettings.processThinking")}</span>
-                <div className="settings-choice-group" role="radiogroup" aria-label={t("appSettings.processThinking")}>
+                <div className="settings-choice-group" role="radiogroup" onKeyDown={handleRadioGroupKeyDown} aria-label={t("appSettings.processThinking")}>
                   <button
                     type="button"
                     role="radio"
                     aria-checked={!showProcessThinking}
+                    tabIndex={!showProcessThinking ? 0 : -1}
                     className="settings-choice-option"
                     onClick={() => setShowProcessThinking(false)}
                   >
@@ -373,6 +375,7 @@ function GeneralSettings({
                     type="button"
                     role="radio"
                     aria-checked={showProcessThinking}
+                    tabIndex={showProcessThinking ? 0 : -1}
                     className="settings-choice-option"
                     onClick={() => setShowProcessThinking(true)}
                   >
@@ -387,7 +390,8 @@ function GeneralSettings({
         <div className="settings-general-col">
           <DesktopAppSection />
 
-          <QueueModeSettings />
+          <AgentBehaviorSection />
+
           <ChatsSettingsSection />
 
           <TranscriptNoticeSettings onSaved={onSessionReloaded} />
@@ -444,7 +448,9 @@ function GeneralSettings({
       )}
 
       <footer className="settings-general-intro settings-general-about">
-        <p className="settings-general-tagline">{t("appSettings.tagline", { product: PRODUCT_NAME })}</p>
+        <p className="settings-general-tagline">
+          {t(isTauriDesktop() ? "appSettings.tagline" : "appSettings.webTagline", { product: PRODUCT_NAME })}
+        </p>
       </footer>
     </div>
   );
@@ -581,8 +587,7 @@ export function SettingsPanel({
   const phone = usePhoneSettingsLevel(isPhone, openAtHome);
   const { dropHistory, enter: enterPhoneLevel, goUp: goUpPhoneLevel, levelRef: phoneLevelRef } = phone;
   const headerRef = useRef<HTMLDivElement>(null);
-  const backdropPressRef = useRef(false);
-  const mainRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
   /** Sections whose draft would be lost by closing, reported by their panels. */
   const dirtySectionsRef = useRef(new Set<SettingsSection>());
   const reportDirty = useCallback((section: SettingsSection, dirty: boolean) => {
@@ -696,6 +701,7 @@ export function SettingsPanel({
       tabIndex={-1}
       onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}
       className="settings-dialog-backdrop"
+      data-modal-background=""
     >
       <div className="settings-dialog-surface motion-open-dialog">
         <div ref={headerRef} className="settings-dialog-header">
@@ -746,7 +752,7 @@ export function SettingsPanel({
           <button type="button" onClick={onClose} title={t("i18n.close")} aria-label={t("i18n.close")} className="config-close-button settings-dialog-close">×</button>
         </div>
 
-        <main ref={mainRef} className="settings-dialog-main">
+        <div ref={mainRef} className="settings-dialog-main">
           {isPhone && phone.level === "home" && (
             <nav aria-label={t("settings.title")} className="settings-phone-home">
               {sections.map((item) => {
@@ -789,7 +795,7 @@ export function SettingsPanel({
           {/* No project needed: the global mcp.json is listed alone, and a project adds its group. */}
           {sectionHost("mcp", <McpConfig embedded key={cwd ?? ""} cwd={cwd} trust={projectTrust} onTrustProject={onOpenTrustDialog} onProjectTrustChanged={onProjectTrustChanged} onClose={onClose} />)}
           </ConfigDetailNavigationContext.Provider>
-        </main>
+        </div>
       </div>
     </div>
   );

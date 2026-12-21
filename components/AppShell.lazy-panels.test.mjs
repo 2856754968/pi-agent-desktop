@@ -4,7 +4,6 @@ import test from "node:test";
 
 const LAZY_PANELS = [
   "FileViewer",
-  "SettingsPanel",
   "ProjectTrustDialog",
   "SystemPromptPanel",
   "ToolDefinitionsPanel",
@@ -15,6 +14,11 @@ test("AppShell dynamically loads default-closed heavy panels without static valu
   const shellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 
   assert.match(shellSource, /import dynamic from "next\/dynamic";/);
+
+  const settings = await readFile(new URL("./LazySettingsPanel.tsx", import.meta.url), "utf8");
+  assert.ok(shellSource.includes("LazySettingsPanel as SettingsPanel"));
+  assert.ok(settings.includes('import("./SettingsPanel")'));
+  assert.doesNotMatch(shellSource, /^import (?!type ).*from "\.\/SettingsPanel";/m);
 
   for (const name of LAZY_PANELS) {
     const dynamicDecl = new RegExp(

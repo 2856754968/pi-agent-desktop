@@ -13,8 +13,10 @@ function openingTag(id) {
 
 // Closed, both side panels are only slid off-screen or squeezed to 0px. Without
 // inert their controls stay in the Tab order and the accessibility tree.
-test("the closed sidebar is inert", () => {
-  assert.match(openingTag("session-sidebar"), /inert=\{rightPanelFullWidth \|\| !sidebarOpen \|\| \(isMobile && !mobileSidebarReady\)\}/);
+test("the closed sidebar is inert and a visible desktop peek stays interactive", () => {
+  const sidebar = openingTag("session-sidebar");
+  assert.match(sidebar, /sidebarOpen \? " sidebar-open" : peek\.visible \? " sidebar-peek" : " sidebar-closed"/);
+  assert.match(sidebar, /inert=\{rightPanelFullWidth \|\| \(!sidebarOpen && !peek\.visible\) \|\| \(isMobile && !mobileSidebarReady\)\}/);
 });
 
 test("the closed right panel is inert", () => {
