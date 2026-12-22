@@ -5,6 +5,7 @@ import { extendModelSelection, removeModelEntries, toggleModelSelection } from "
 import { checkSamplingParams, parseSamplingParamsText, samplingParamsApply, SamplingParamsError, samplingParamsText, syncSamplingParamsText, validSamplingParams, type SamplingParamsField } from "@/lib/model-sampling-params";
 import { isRecord } from "@/lib/is-record";
 import type { ModelContextSettings } from "./ModelContextWindow";
+import { MODEL_OVERRIDE_KEYS } from "@/lib/model-provider-check";
 import { withContextWindowOverride } from "@/lib/model-context";
 import { AppSelect } from "./AppSelect";
 import { ThinkingLevelProbe } from "./ThinkingLevelProbe";
@@ -153,6 +154,8 @@ interface ProviderEntry {
   compat?: Record<string, unknown>;
   models?: ModelEntry[];
   modelOverrides?: Record<string, unknown>;
+  imageModelOverrides?: Record<string, unknown>;
+  classifierModelOverrides?: Record<string, unknown>;
 }
 
 interface ModelsJson {
@@ -166,7 +169,8 @@ interface ModelsJson {
  * select to be deleted (upstream #1353).
  */
 function isOverridesOnly(entry: ProviderEntry): boolean {
-  return Object.keys(entry).length === 1 && Object.keys(entry.modelOverrides ?? {}).length > 0;
+  return Object.keys(entry).every((key) => (MODEL_OVERRIDE_KEYS as readonly string[]).includes(key))
+    && MODEL_OVERRIDE_KEYS.some((key) => Object.keys(entry[key] ?? {}).length > 0);
 }
 
 type ModelTestState =
