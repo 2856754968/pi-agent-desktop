@@ -53,7 +53,7 @@ function setup(fetchImpl, openLoad = null) {
     openLoad,
     delay: async (ms) => { delays.push(ms); },
   };
-  for (const name of ["ModelError", "ModelNames", "ModelScopeWarnings", "ModelThinkingLevels", "ModelThinkingLevelMaps", "ModelList", "NewSessionDefaultModel", "NewSessionDefaultThinkingLevel", "SavedDefaultThinkingLevel"]) {
+  for (const name of ["ModelError", "ModelNames", "ModelScopeWarnings", "ModelThinkingLevels", "ModelThinkingLevelMaps", "ModelList", "ModelsLoaded", "NewSessionDefaultModel", "NewSessionDefaultThinkingLevel", "SavedDefaultThinkingLevel"]) {
     context[`set${name}`] = (value) => writes.push([name, value]);
   }
   context.setDefaultThinkingLevel = context.setNewSessionDefaultThinkingLevel;

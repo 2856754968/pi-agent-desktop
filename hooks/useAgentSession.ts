@@ -18,6 +18,8 @@ import { normalizeToolCalls } from "@/lib/normalize";
 import { attachmentAwareTitle, splitAttachedFiles } from "@/lib/chat-attachments";
 import { clampThinkingLevel } from "@/lib/thinking-levels";
 import { AgentCommandError, EXTENSION_REPORTED_CODE, agentStatusUrl, isPromptRejectedError, sendAgentCommand } from "@/lib/agent-client";
+import { getUserMessageDraftImages, getUserMessageText } from "@/lib/user-message-content";
+import { isMissingModelCredentials, planFailedTurnRetry } from "@/lib/provider-error";
 import { mergeComposerQueueSnapshot, type ComposerQueueActionResult, type PendingComposerMessage } from "@/lib/composer-queue-types";
 import { fetchWithRetry } from "@/lib/fetch-timeout";
 import type { ModelScopeWarning } from "@/lib/model-scope-warnings";
@@ -407,6 +409,7 @@ type ModelsResponse = {
   modelScopeWarnings?: ModelScopeWarning[];
 };
 
+/** `clear_queue` and `abort`: queued texts and images. */
 type SlashCommandsResponse = {
   commands?: SlashCommandInfo[];
 };
@@ -461,6 +464,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [modelNames, setModelNames] = useState<Record<string, string>>({});
   const [modelList, setModelList] = useState<ModelEntry[]>([]);
   const [modelError, setModelError] = useState<string | null>(null);
+  // An empty list means "no provider connected" only once it has been read.
+  const [modelsLoaded, setModelsLoaded] = useState(false);
   const [modelScopeWarnings, setModelScopeWarnings] = useState<ModelScopeWarning[]>([]);
   const { visibleModelScopeWarnings, dismissModelScopeWarnings } = useScopeWarningDismissal(modelScopeWarnings);
   const [modelThinkingLevels, setModelThinkingLevels] = useState<Record<string, string[]>>({});
@@ -821,7 +826,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const restoreSubmission = useCallback((
     text: string,
-    images: Array<Pick<AttachedImage, "data" | "mimeType">> | undefined,
+    images: readonly Pick<AttachedImage, "data" | "mimeType">[] | undefined,
     targetDraftKey: string | undefined,
   ) => {
     const draftImages = images?.map(({ data, mimeType }) => ({ data, mimeType }));
@@ -2376,7 +2381,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return { id, isCurrent, update };
   }, []);
 
-  const handleSend = useCallback(async (message: string, images?: AttachedImage[]) => {
+  const handleSend = useCallback(async (message: string, images?: AttachedImage[], branchFromEntryId?: string) => {
     const trimmedMessage = message.trim();
     if (!trimmedMessage && !images?.length) return;
     // Keep command admission aligned with its attachment-aware UI: otherwise
@@ -2391,13 +2396,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       restoreSubmission(message, images, composerDraftKey);
       return;
     }
-    if (editEntryId) {
+    const branchEntryId = branchFromEntryId ?? editEntryId;
+    if (branchEntryId) {
       // Navigate and prompt are two RPCs: a prompt rejected after navigating
       // keeps the new leaf until the server can apply both atomically.
-      const entryId = editEntryId;
-      setEdit(null);
+      const entryId = branchEntryId;
+      // A retry is not the edit in the composer, which stays as it is.
+      if (!branchFromEntryId) setEdit(null);
       if (!(await handleNavigateRef.current?.(entryId))) {
-        setEdit(entryId);
+        if (!branchFromEntryId) setEdit(entryId);
         restoreSubmission(message, images, composerDraftKey);
         return;
       }
@@ -2504,7 +2511,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           : [...prev.slice(0, optimisticIndex), ...prev.slice(optimisticIndex + 1)];
       });
       if (e instanceof Error && e.message !== t("chat.composerSendFailed")) {
-        addNotice({ type: "error", message: e.message });
+        addNotice({ type: "error", message: isMissingModelCredentials(e.message) ? t("chat.noModelCredentials") : e.message });
       }
       optimisticUserMessageKeyRef.current = null;
       // Rejection only describes this submission. Another tab or an event we
@@ -2620,6 +2627,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [composerDraftKey, restoreRecalledPrompts]);
 
   const handleAbortRetry = useAbortRetry(sessionIdRef);
+
+  /**
+   * The failed reply's own button. A turn that ran no tool is sent again from its
+   * message (the failed attempt stays as a branch); one that did keeps that work and goes on.
+   */
+  const handleRetryFailedTurn = useCallback(() => {
+    const retry = planFailedTurnRetry(messagesRef.current);
+    if (!retry) return;
+    if (retry.kind === "continue") {
+      void handleSend(t("chat.error.continuePrompt"));
+      return;
+    }
+    const entryId = entryIdsRef.current[retry.index];
+    const images = getUserMessageDraftImages(retry.message).map((image) => ({ ...image, previewUrl: `data:${image.mimeType};base64,${image.data}` }));
+    void handleSend(getUserMessageText(retry.message), images.length ? images : undefined, entryId);
+  }, [handleSend, t]);
 
   const handleFork = useCallback(async (entryId: string, draft?: ChatDraft) => {
     if (bashRunningRef.current) return;
@@ -2831,6 +2854,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setModelThinkingLevelMaps(d.thinkingLevelMaps ?? {});
     const nextModelList = d.modelList ?? [];
     setModelList(nextModelList);
+    setModelsLoaded(true);
     const displayDefaultModel = d.defaultModel
       ? nextModelList.find((m) => m.id === d.defaultModel?.modelId && m.provider === d.defaultModel?.provider)
       : undefined;
@@ -3786,7 +3810,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   return {
     // State
     data, loading, error, activeLeafId, messages, activeToolResults, liveUserEntryIds, entryIds, historyCursor, hasEarlierMessages, earlierTurnCount, streamState,
-    agentRunning, modelNames, modelList, modelError, modelScopeWarnings: visibleModelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
+    agentRunning, modelNames, modelList, modelsLoaded, modelError, modelScopeWarnings: visibleModelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
     retryInfo, reconnecting: agentRunning && reconnecting, composerDelivery,
     contextUsage, systemPrompt, forkingEntryId, retryLoad, dismissModelScopeWarnings,
     isCompacting, compactError, compactNotice, compactResult, currentModel, displayModel, modelSwitching, sessionStats,
@@ -3806,8 +3830,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     sessionIdRef, scrollContainerRef, messageContentRef,
     lastUserMsgRef, pendingScrollToUserRef, initialScrollDoneRef,
     // Actions
-    branchSummaryPending, handleAbortBranchSummary, routedModel,
-    handleSend, handleAbort, handleAbortRetry, startSideChat, handleFork, handleNavigate, handleModelChange,
+    ensureNewSession, branchSummaryPending, handleAbortBranchSummary, routedModel,
+    handleSend, handleRetryFailedTurn, handleAbort, handleAbortRetry, startSideChat, handleFork, handleNavigate, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     handleRecallQueue,
     handleBuiltinSlashCommand,

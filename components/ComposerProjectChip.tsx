@@ -11,6 +11,7 @@ import { getProjectDisplayName } from "@/lib/project-display";
 import { useI18n } from "@/hooks/useI18n";
 import { useProjectNames } from "@/hooks/useProjectNames";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { useMissingProjects } from "@/hooks/useMissingProjects";
 import { SelectorRow } from "./SelectorRow";
 
 export interface PopoverAnchorRect {
@@ -132,6 +133,7 @@ export function ComposerProjectChip({
     };
   }, [open]);
 
+  const missingProjects = useMissingProjects(projectOptions, open);
   const canSwitch = projectOptions.length > 0 && Boolean(onProjectChange);
   const currentProject = t("chat.currentProject", { path: projectPath ?? label });
   const popoverLayout = open && anchorRect && viewport
@@ -197,6 +199,7 @@ export function ComposerProjectChip({
                 <SelectorRow
                   key={projectRoot}
                   active={isCurrent}
+                  disabled={missingProjects.has(projectRoot)}
                   onSelect={() => {
                     onOpenChange(false);
                     if (!isCurrent) onProjectChange(projectRoot);
@@ -206,6 +209,7 @@ export function ComposerProjectChip({
                     <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
                   </svg>
                   <span title={projectRoot} style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{optionLabel}</span>
+                  {missingProjects.has(projectRoot) && <span className="project-missing-note">{t("project.folderMissing")}</span>}
                 </SelectorRow>
               );
             })}

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { resolveSessionPath } from "@/lib/session-reader";
-import { startRpcSession, getRpcSession, setRpcSessionTools } from "@/lib/rpc-manager";
+import { startRpcSession, getRpcSession, evictStaleRpcSession, setRpcSessionTools } from "@/lib/rpc-manager";
 import { getComposerQueueVersion, getPendingComposerMessages } from "@/lib/composer-queue";
 import { cwdMissingBody, missingCwdFromBody } from "@/lib/missing-cwd";
 import { EXTENSION_REPORTED_CODE } from "@/lib/agent-client";
@@ -49,6 +49,11 @@ export async function POST(
       throw refusal("toolNames must be an array of strings", 400);
     }
     const toolNames = requestedToolNames as string[] | undefined;
+
+    // A command that writes hangs its entry off the wrapper's leaf, so a wrapper the file has
+    // moved past (the pi CLI appended to this session and quit) must go first: it would orphan
+    // what the CLI wrote since, and the page would regress to the point it last wrote.
+    evictStaleRpcSession(id, body.type);
 
     // Fast path: already-running session
     const existing = getRpcSession(id);

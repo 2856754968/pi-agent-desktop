@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import type { UnavailableWorkspaceNotice } from "@/lib/workspace-availability";
 import type { AgentMessage, AssistantContentBlock, AssistantMessage, BashExecutionMessage, BlockingExtensionUiRequest, ExtensionUiRequest, LeafChangeOptions, SessionInfo, SessionTreeNode, SessionWorkspaceKind, ToolResultMessage } from "@/lib/types";
 import { normalizeCustomPanelLines } from "@/lib/ansi";
+import { planFailedTurnRetry } from "@/lib/provider-error";
 import { isHiddenRelation, SIDE_BOUNDARY_MESSAGE_TYPE } from "@/lib/session-family";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
 import { liveOutputPreview, sumCost, countToolCallBlocks, getAssistantErrorMessage, getDisplayableAssistantBlocks, hasAssistantAnswer, isAssistantTruncated, isMessageGroupAnchor, splitFinalAssistantBlocks } from "@/lib/message-display";
@@ -40,7 +41,6 @@ import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
 import { useArtifactPublisher } from "@/hooks/useArtifactPublisher";
 import type { SessionStatsInfo } from "@/lib/pi-types";
 import { importDroppedProjectFiles, partitionChatDroppedFiles } from "@/lib/chat-file-drop";
-import { formatAttachmentSize } from "@/lib/chat-attachments";
 import type { ToolEntry } from "@/lib/tool-presets";
 import { rememberModelSettingsFocus, type SettingsSection } from "@/lib/settings-navigation";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
@@ -55,12 +55,14 @@ import {
 import { sessionVisibleCounts } from "@/lib/scroll-memory";
 import { isImeComposing } from "@/lib/ime";
 import { useChatAccess } from "@/hooks/useChatAccess";
+import { isTauriDesktop, selectDirectoryNative } from "@/lib/desktop-native";
+import { useChatFolders } from "@/hooks/useChatFolders";
 import { ChatShellPrompt } from "./ChatShellPrompt";
-import { lastTurnHitChatShellBlock } from "@/lib/chat-shell-block";
+import { DirectoryPicker } from "./DirectoryPicker";
+import { lastTurnHitChatFolderBlock, lastTurnHitChatShellBlock } from "@/lib/chat-shell-block";
 import { assignMessageKeys, createMessageKeyTracker } from "@/lib/message-keys";
 import { WebCardContext, type WebCardContextValue } from "@/components/web-card-context";
 import { useWebCards } from "@/hooks/useWebCards";
-import { isTauriDesktop } from "@/lib/desktop-native";
 import { visibleExtensionLayout } from "@/lib/extension-widgets";
 
 interface Props {
@@ -109,6 +111,8 @@ interface Props {
   onProjectFilesImported?: () => void;
   /** Open the provider/auth configuration modal (offered by the scope-warning banner). */
   onOpenModelsConfig?: () => void;
+  /** Opens Settings › Models on its provider picker. */
+  onConnectModel?: () => void;
   onOpenSession?: (sessionId: string) => void;
   /** A right-panel tab (a side chat, C1): the page's global Esc stays with the main chat. */
   panel?: boolean;
@@ -321,7 +325,7 @@ function ProcessDetailsGroup({ cost, messageCount, toolCallCount, defaultExpande
 /** Whether this page has already put the caret in the main composer once (#1973). */
 let composerFocusedOnPageLoad = false;
 
-export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, runningSubagentCount, newSessionCwd, newSessionDraftKey, onAgentEnd, onSessionEnded, onAttentionNeeded, onSessionCreated, onSessionForked, modelsRefreshKey, workspaceUnavailable, onRecheckWorkspace, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onOpenSettings, onOpenModelsConfig, onContextUsageChange, onOpenFile, onOpenSession, panel = false, onSideSession, onLongLivedUiFeed, onSelectProject, projectOptions, onProjectChange, onProjectFilesImported, quoteSelectionEnabled = true, conversationNavigatorEnabled = true, initialPrompt, onInitialPromptConsumed, soundEnabled = true, playDoneSound = () => {}, unlockAudio }: Props) {
+export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, runningSubagentCount, newSessionCwd, newSessionDraftKey, onAgentEnd, onSessionEnded, onAttentionNeeded, onSessionCreated, onSessionForked, modelsRefreshKey, workspaceUnavailable, onRecheckWorkspace, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onOpenSettings, onOpenModelsConfig, onConnectModel, onContextUsageChange, onOpenFile, onOpenSession, panel = false, onSideSession, onLongLivedUiFeed, onSelectProject, projectOptions, onProjectChange, onProjectFilesImported, quoteSelectionEnabled = true, conversationNavigatorEnabled = true, initialPrompt, onInitialPromptConsumed, soundEnabled = true, playDoneSound = () => {}, unlockAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const chatOnly = workspaceKind === "chat" || session?.workspaceKind === "chat";
@@ -369,7 +373,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
 
   const {
     loading, error, messages, activeToolResults, liveUserEntryIds, entryIds, historyCursor, hasEarlierMessages, streamState,
-    agentRunning, bashRunning, pendingBash, modelNames, modelList, modelError, modelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
+    agentRunning, bashRunning, pendingBash, modelNames, modelList, modelsLoaded, modelError, modelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
     retryInfo, reconnecting, composerDelivery, contextUsage, forkingEntryId, summarizationRetry,
     isCompacting, compactError, compactNotice, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
     slashCommands, slashCommandsLoading, queuedMessages,
@@ -387,12 +391,12 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     sessionIdRef, scrollContainerRef, messageContentRef,
     lastUserMsgRef, promptAnchorActive,
     branchSummaryPending, handleAbortBranchSummary, routedModel,
-    handleSend, handleAbort, handleAbortRetry, startSideChat, handleFork, handleEditContent, cancelEdit, handleModelChange,
+    handleSend, handleRetryFailedTurn, handleAbort, handleAbortRetry, startSideChat, handleFork, handleEditContent, cancelEdit, handleModelChange,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     retryLoad,
     dismissModelScopeWarnings,
     handleRecallQueue,
-    handleBuiltinSlashCommand,
+    handleBuiltinSlashCommand, ensureNewSession,
     handleToolPresetChange, handleChatAccessRebuilt, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadSlashCommands, requestArgumentCompletions, scrollUserMsgToTop,
     loadContext, activeLeafId, scrollToBottom, scrollToMessage, resumeLiveFollow,
   } = useAgentSession({
@@ -421,6 +425,20 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // The model asked for a shell this chat does not have: offer the permission right here.
   const chatNeedsShell = Boolean(
     chatAccess?.state.available && !chatAccess.state.unlocked && !sessionBusy && lastTurnHitChatShellBlock(messages),
+  );
+  // The folders this chat may read. A chat that has not started gets its session with the first.
+  const [startedChat, setStartedChat] = useState<{ draftKey: string | null; id: string } | null>(null);
+  const chatFolderSessionId = session?.id ?? (startedChat?.draftKey === newSessionDraftKey ? startedChat?.id ?? null : null);
+  const ensureChatSession = useCallback(async () => {
+    const id = await ensureNewSession();
+    if (id) setStartedChat({ draftKey: newSessionDraftKey, id });
+    return id;
+  }, [ensureNewSession, newSessionDraftKey]);
+  const chatFolders = useChatFolders(chatFolderSessionId, chatOnly, ensureChatSession);
+  // Which "add folder" is choosing: the menu's, or the prompt's, which also asks the model to go on.
+  const [folderPicker, setFolderPicker] = useState<"menu" | "prompt" | null>(null);
+  const chatNeedsFolder = Boolean(
+    !chatNeedsShell && chatFolders?.canAdd && chatAccess && !chatAccess.state.unlocked && !sessionBusy && lastTurnHitChatFolderBlock(messages),
   );
   // The desktop window stays hidden until the conversation it opens on is
   // loaded (or its load failed and the error is what the user will see).
@@ -935,17 +953,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     if (projectFiles.length === 0) return;
     if (chatOnly) {
       // A chat has no project to copy into: text files ride inside the message.
-      void (async () => {
-        const rejected = await chatInputRef?.current?.addTextFiles(projectFiles) ?? [];
-        if (rejected.length === 0) return;
-        const detail = rejected.slice(0, 3).map((item) => {
-          const limit = item.reason === "too-many"
-            ? String(item.limit)
-            : "limit" in item ? formatAttachmentSize(item.limit) : "";
-          return `${item.name}: ${t(`chat.attachReason.${item.reason}`, { limit })}`;
-        }).join("; ");
-        addNotice({ type: "error", message: t("chat.attachRejected", { detail }) });
-      })();
+      void chatInputRef?.current?.addTextFiles(projectFiles);
       return;
     }
     if (!cwd) {
@@ -1309,6 +1317,33 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     }));
   }, [messages.length, scrollContainerRef]);
 
+  const failedTurnRetry = sessionBusy || workspaceUnavailable ? null : planFailedTurnRetry(messages);
+  const addChatFolder = async (path: string, from: "menu" | "prompt") => {
+    const added = await chatFolders?.add(path);
+    if (!added) return;
+    if ("error" in added) {
+      // The app's own dialog and the prompt show it themselves; the menu has closed.
+      if (from === "menu" && isTauriDesktop()) addNotice({ type: "error", message: added.error });
+      return;
+    }
+    setFolderPicker(null);
+    if (from === "prompt") void handleSend(t("chat.chatFolderPromptContinue", { name: added.name }));
+  };
+  // The system's dialog in the desktop app, the app's own in a browser.
+  const chooseChatFolder = async (from: "menu" | "prompt") => {
+    chatFolders?.clearError();
+    if (!isTauriDesktop()) {
+      setFolderPicker(from);
+      return;
+    }
+    try {
+      const path = await selectDirectoryNative(undefined, t("chat.chatFolderDialogTitle"));
+      if (path) await addChatFolder(path, from);
+    } catch (e) {
+      addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
   const chatInputElement = (
     <ChatInput
       ref={chatInputRef}
@@ -1331,6 +1366,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       modelScopeWarnings={modelScopeWarnings}
       onDismissModelScopeWarnings={dismissModelScopeWarnings}
       onOpenModelsConfig={onOpenModelsConfig}
+      onConnectModel={modelsLoaded && modelList.length === 0 && !modelError ? onConnectModel : undefined}
       onModelChange={handleModelChange}
       modelSwitching={modelSwitching}
       defaultModel={defaultModel}
@@ -1380,6 +1416,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       chatOnly={chatOnly}
       chatAccess={chatAccess}
       onToggleChatUnlocked={handleToggleChatUnlocked}
+      chatFolders={chatFolders}
+      onAddChatFolder={() => void chooseChatFolder("menu")}
       onSessionStatsPanelOpen={onSessionStatsPanelOpen}
       contextUsage={contextUsage}
       sessionStats={sessionStats}
@@ -1645,6 +1683,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                     isCompacting={options.recoverTruncation ? isCompacting : undefined}
                     compactError={options.recoverTruncation ? compactError : undefined}
                     onOpenModelSettings={onOpenSettings ? openModelSettings : undefined}
+                    onRetry={idx === messages.length - 1 && failedTurnRetry ? handleRetryFailedTurn : undefined}
+                    retryContinues={idx === messages.length - 1 && failedTurnRetry?.kind === "continue"}
                   />
                 );
                 if (!isVisible || currentRefIdx === undefined) return view;
@@ -1994,6 +2034,22 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
           : error ? "error" : isCompacting ? "compacting"
           : bashRunning || agentPhase?.kind === "running_tools" || agentPhase?.kind === "running_command" ? "working"
           : streamState.isStreaming && hasStreamingContent ? "typing" : sessionBusy ? "thinking" : "idle"} />
+        {chatNeedsFolder && chatFolders && (
+          <ChatShellPrompt
+            need="folder"
+            busy={chatFolders.busy}
+            error={folderPicker ? null : chatFolders.error}
+            onAllow={() => void chooseChatFolder("prompt")}
+          />
+        )}
+        {folderPicker && chatFolders && (
+          <DirectoryPicker
+            busy={chatFolders.busy}
+            error={chatFolders.error}
+            onCancel={() => { setFolderPicker(null); chatFolders.clearError(); }}
+            onSelect={(path) => void addChatFolder(path, folderPicker)}
+          />
+        )}
         {chatInputElement}
         {(belowEditorWidgets.length > 0 || hasExtensionStatus || Boolean(extensionFooter?.length)) && (
           <div className={`extension-status-shelf${belowEditorWidgets.length > 0 ? " has-widgets" : ""}${hasExtensionStatus ? " has-status" : ""}`}>

@@ -36,7 +36,7 @@ const data = { sessions: 12, messages: 50, tokens: 12340, costUsd: 12.34, unpric
   providers: [{ name: "provider", tokens: 12340, costUsd: 12.34, usageRecords: 25 }] };
 try {
   for (const theme of ["light", "dark"]) {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 1000 }, deviceScaleFactor: theme === "light" ? 1.25 : 1.5 });
+    const page = await browser.newPage({ locale: "en-US", viewport: { width: 1280, height: 1000 }, deviceScaleFactor: theme === "light" ? 1.25 : 1.5 });
     const errors = []; page.on("pageerror", (e) => errors.push(e.message));
     let requests = 0, fail = false;
     await page.route("**/api/home-usage?*", async (route) => {

@@ -5,11 +5,11 @@ import { SIDE_BOUNDARY_MESSAGE_TYPE, SIDE_SESSION_NAME } from "./session-family"
 import { sliceText } from "./text-cut";
 import type { SessionInfo } from "./types";
 
-const MAX_FILES = 500;
+const ALWAYS_SEARCHED = 500;
 const MAX_RESULTS = 30;
-const MAX_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_LINE_CHARS = 1024 * 1024;
-const TIME_BUDGET_MS = 3000;
+const TIME_BUDGET_MS = 10_000;
 
 export interface SessionSearchResult {
   session: SessionInfo;
@@ -208,12 +208,11 @@ async function* readSessionMessages(path: string, signal: AbortSignal, deadline:
         return;
       }
       if (!flags.pastBoundary && !line.includes(SIDE_BOUNDARY_MESSAGE_TYPE)) continue;
-      if (line.length > MAX_LINE_CHARS) {
-        flags.truncated = true;
+      let entry;
+      try { entry = JSON.parse(line); } catch {
+        if (line.length > MAX_LINE_CHARS) flags.truncated = true;
         continue;
       }
-      let entry;
-      try { entry = JSON.parse(line); } catch { continue; }
       // The boundary itself is boilerplate, never a hit.
       if (entry?.type === "custom_message" && entry?.customType === SIDE_BOUNDARY_MESSAGE_TYPE) {
         flags.pastBoundary = true;
@@ -284,14 +283,11 @@ export async function searchSessionContents(
     .filter((session) => session.relation?.kind !== "side" || sessionIds.has(session.relation.parentSessionId))
     .sort((a, b) => b.modified.localeCompare(a.modified));
 
-  // The scan window and the cache window are the same listing: the bound the issue
-  // asked for is exactly the sessions the next query could still reach.
-  const scoped = candidates.slice(0, MAX_FILES);
-  pruneCache(new Set(scoped.map((session) => session.path)));
-  if (candidates.length > scoped.length) response.truncated = true;
+  pruneCache(new Set(candidates.map((session) => session.path)));
 
-  for (const session of scoped) {
-    if (response.results.length >= MAX_RESULTS || signal.aborted || Date.now() >= deadline) {
+  let cacheFull = false;
+  for (const [index, session] of candidates.entries()) {
+    if (cacheFull || response.results.length >= MAX_RESULTS || signal.aborted || Date.now() >= deadline) {
       response.truncated = true;
       break;
     }
@@ -333,7 +329,11 @@ export async function searchSessionContents(
       pastBoundary = flags.pastBoundary;
       // Only a read that reached the end of the file and skipped no line is worth
       // keeping: a partial scan would report hits the next query should not miss.
-      if (before && !found && !flags.truncated) rememberMessages(session.path, before, session.modified, side, collected, flags);
+      if (before && !found && !flags.truncated) {
+        rememberMessages(session.path, before, session.modified, side, collected, flags);
+        // Beyond the newest sessions, stop before incurring repeated uncached reads.
+        cacheFull = index >= ALWAYS_SEARCHED && !cache.sessions.has(session.path);
+      }
     }
 
     const hit = found ? matcher.result() : undefined;

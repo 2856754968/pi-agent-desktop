@@ -59,7 +59,10 @@ export function formatRelativeTime(date: Date | string, locale: Locale, now = ne
   // 23.5 h is "1 day ago", not "24 hours ago".
   const [unit, divisor] = RELATIVE_TIME_UNITS.find(([, unitMs, limit]) => Math.abs(Math.round(diffMs / unitMs)) < limit)
     ?? RELATIVE_TIME_UNITS[RELATIVE_TIME_UNITS.length - 1];
-  const value = Math.round(diffMs / divisor);
+  // Once a full day has elapsed, count completed days like the sidebar.
+  const value = unit === "day" && Math.abs(diffMs) >= divisor
+    ? Math.trunc(diffMs / divisor)
+    : Math.round(diffMs / divisor);
   return new Intl.RelativeTimeFormat(locale, { numeric: "always" }).format(value, unit);
 }
 

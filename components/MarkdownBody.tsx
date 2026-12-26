@@ -25,6 +25,7 @@ import { ArtifactCard } from "./ArtifactCard";
 import { ARTIFACT_FENCE_LANG, decodeArtifactFence, encodeArtifactsForMarkdown } from "@/lib/artifacts";
 import { handleExternalLinkClick, openPathNative } from "@/lib/desktop-native";
 import { isTauriDesktop } from "@/lib/desktop-updater";
+import { appNotify } from "@/lib/notification-store";
 
 const MarkdownLinkContext = createContext(false);
 
@@ -204,6 +205,25 @@ function CodeBlockOpenFile({ filePath, onOpenFile }: { filePath: string; onOpenF
   );
 }
 
+/** A link out of the app. The model writes these, so the address may not be one the system can open. */
+function MarkdownExternalLink({ href, children, ...props }: ComponentProps<"a">) {
+  const { t } = useI18n();
+  return (
+    <a
+      href={href}
+      {...props}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(event) => handleExternalLinkClick(event, href, (error) => {
+        console.error("Open link failed:", error);
+        appNotify.error({ message: t("chat.openLinkFailed", { url: href ?? "" }) });
+      })}
+    >
+      {children}
+    </a>
+  );
+}
+
 /** A markdown link to a local file; right-click offers the file menu. */
 function MarkdownLocalFileLink({
   filePath,
@@ -324,15 +344,9 @@ function buildComponents(
       if (!filePath || !openFile) {
         return (
           <MarkdownLinkContext.Provider value={true}>
-            <a
-              href={href || undefined}
-              {...props}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(event) => handleExternalLinkClick(event, href)}
-            >
+            <MarkdownExternalLink href={href || undefined} {...props}>
               {children}
-            </a>
+            </MarkdownExternalLink>
           </MarkdownLinkContext.Provider>
         );
       }

@@ -33,6 +33,7 @@ export function SelectorRow({
   onSelect,
   star,
   gutter = Boolean(star),
+  disabled = false,
   children,
 }: {
   optionId?: string;
@@ -42,6 +43,7 @@ export function SelectorRow({
   star?: SelectorRowStar;
   /** Keep room for the star so it never covers the row's text; pass it to every row of a menu that has stars so they line up. */
   gutter?: boolean;
+  disabled?: boolean;
   children: ReactNode;
 }) {
   const canSave = Boolean(star && !star.isDefault);
@@ -61,13 +63,14 @@ export function SelectorRow({
         role="option"
         id={optionId}
         aria-selected={active}
+        disabled={disabled}
         onClick={onSelect}
         style={{
           display: "flex", alignItems: "center", gap: 8,
           width: "100%", minWidth: 0, padding: gutter ? "7px 36px 7px 12px" : "7px 12px",
           border: "none", background: "none",
-          color: active ? "var(--text)" : "var(--text-muted)",
-          cursor: "pointer", fontSize: "var(--fs-caption)", fontWeight: active ? 600 : 400,
+          color: disabled ? "var(--text-dim)" : active ? "var(--text)" : "var(--text-muted)",
+          cursor: disabled ? "not-allowed" : "pointer", fontSize: "var(--fs-caption)", fontWeight: active ? 600 : 400,
           textAlign: "left", whiteSpace: "nowrap",
         }}
       >

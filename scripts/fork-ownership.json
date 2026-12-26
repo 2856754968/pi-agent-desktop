@@ -187,11 +187,11 @@
       "reason": "Backports upstream fixes #1538, #1816 ahead of the next merge; on merge prefer upstream's version and re-check the fork lines around it. `tail` stays an exact API cap."
     },
     "app/api/sessions/[id]/export/route.ts": {
-      "risk": "low",
-      "drift": 2,
-      "structuralDrift": 2,
+      "risk": "medium",
+      "drift": 82,
+      "structuralDrift": 82,
       "disposition": "accepted",
-      "reason": "Keep the SDK exporter URL as a native Node import under both Turbopack and webpack."
+      "reason": "Use the bundled CLI for history export with private temporary output and shared content disposition."
     },
     "app/api/sessions/[id]/route.ts": {
       "risk": "high",
@@ -893,11 +893,11 @@
       "reason": "Configurable HTTP proxy for outbound traffic and an identity probe that does not load the pi SDK (packaged startup)."
     },
     "lib/i18n/format.ts": {
-      "risk": "low",
-      "drift": 27,
-      "structuralDrift": 27,
+      "risk": "medium",
+      "drift": 32,
+      "structuralDrift": 32,
       "disposition": "accepted",
-      "reason": "Sidebar row time formatting (#78). A new helper beside upstream's; conflicts are textual."
+      "reason": "Keep sidebar labels and long relative times aligned on completed days while rounding at unit boundaries."
     },
     "lib/i18n/messages/en.ts": {
       "risk": "high",
@@ -921,11 +921,11 @@
       "reason": "Fork strings that should live in lib/i18n/fork-messages/ (2026-10-17 rule) crept back in with pi 1.7-1.9 adaptations and backports. Conflicts are textual; move fork keys out when touching it."
     },
     "lib/i18n/registry.ts": {
-      "risk": "low",
-      "drift": 9,
-      "structuralDrift": 9,
+      "risk": "medium",
+      "drift": 33,
+      "structuralDrift": 33,
       "disposition": "accepted",
-      "reason": "Relative imports of ./messages/en and ./messages/zh-CN carry explicit .ts extensions so lib/i18n/registry.test.mjs can load the file through Node's native type stripping (same constraint that put allowImportingTsExtensions in tsconfig.json). Two import lines; conflicts here would be textual."
+      "reason": "Keep the desktop locale plugins and load browser locale detection independently."
     },
     "lib/i18n/types.ts": {
       "risk": "low",
@@ -1075,11 +1075,11 @@
       "reason": "Highlights every Prism language in fences and the file viewer, and names a file's language on the client. Upstream language-list edits conflict here."
     },
     "lib/project-command-env.ts": {
-      "risk": "low",
-      "drift": 13,
-      "structuralDrift": 13,
+      "risk": "medium",
+      "drift": 33,
+      "structuralDrift": 33,
       "disposition": "accepted",
-      "reason": "Sanitizes the agent shell/PowerShell environment (#1676) plus 2026-12 health-check fixes. Incoming changes must keep the scrubbed variable list."
+      "reason": "Share project command extension selection with subagents."
     },
     "lib/project-groups.ts": {
       "risk": "low",
@@ -1243,11 +1243,11 @@
       "reason": "Keep covered workspace and settings controls inert until the last modal closes, then restore focus."
     },
     "lib/subagent-runtime.ts": {
-      "risk": "low",
-      "drift": 2,
-      "structuralDrift": 2,
+      "risk": "medium",
+      "drift": 60,
+      "structuralDrift": 60,
       "disposition": "accepted",
-      "reason": "Backports upstream fixes #1798, #1937, #1953 ahead of the next merge; on merge prefer upstream's version and re-check the fork lines around it. Also the fork's read-only parent check."
+      "reason": "Preserve chat restrictions and project command extensions when loading subagents."
     },
     "lib/subagent-skills.ts": {
       "risk": "low",
@@ -1363,6 +1363,48 @@
       "drift": 5,
       "reason": "resolveJsonModule for branding, plus allowImportingTsExtensions: lib/*.test.mjs load .ts sources through Node's native type stripping, which requires explicit extensions on relative imports.",
       "disposition": "accepted"
+    },
+    "bin/rotate-preview-secrets.js": {
+      "risk": "medium",
+      "drift": 129,
+      "structuralDrift": 129,
+      "disposition": "accepted",
+      "reason": "Rotate both Next preview files before web startup while the desktop uses a private runtime copy."
+    },
+    "lib/open-in-file-manager.ts": {
+      "risk": "medium",
+      "drift": 59,
+      "structuralDrift": 59,
+      "disposition": "accepted",
+      "reason": "Open local paths via platform file managers and handle launch failures."
+    },
+    "lib/session-search.ts": {
+      "risk": "medium",
+      "drift": 30,
+      "structuralDrift": 30,
+      "disposition": "accepted",
+      "reason": "Extend the search window and bound repeated reads while retaining side chat boundaries and multi-term search."
+    },
+    "lib/subagents.ts": {
+      "risk": "low",
+      "drift": 9,
+      "structuralDrift": 9,
+      "disposition": "accepted",
+      "reason": "Filter errors belonging to dropped extensions."
+    },
+    "lib/model-provider-check.ts": {
+      "risk": "low",
+      "drift": 7,
+      "structuralDrift": 7,
+      "disposition": "accepted",
+      "reason": "Check image and classifier model overrides as well as chat overrides."
+    },
+    "lib/file-upload-client.ts": {
+      "risk": "low",
+      "drift": 3,
+      "structuralDrift": 3,
+      "disposition": "accepted",
+      "reason": "Document which uploaded files are mentioned."
     }
   },
   "forkOwnedPaths": [
